@@ -1,0 +1,7 @@
+<resources>
+    <string name="app_name">POP</string>
+    <string name="notification_channel_name">Pengingat POP</string>
+    <string name="notification_channel_desc">Notifikasi pengingat yang terhubung langsung ke catatan POP</string>
+    <string name="action_done">Selesai</string>
+    <string name="action_snooze_15m">Tunda 15m</string>
+</resources>

@@ -1,0 +1,145 @@
+package com.pop.notes.alarm
+
+import android.Manifest
+import android.app.PendingIntent
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.os.Build
+import androidx.core.app.NotificationCompat
+import androidx.core.app.NotificationManagerCompat
+import androidx.core.content.ContextCompat
+import com.pop.notes.MainActivity
+import com.pop.notes.PopApplication
+import com.pop.notes.R
+import com.pop.notes.alarm.ReminderScheduler.Companion.toRequestCode
+import com.pop.notes.data.model.NoteLineParser
+import com.pop.notes.data.model.ReminderStatus
+import com.pop.notes.data.model.RepeatRule
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+
+class ReminderAlarmReceiver : BroadcastReceiver() {
+
+    override fun onReceive(context: Context, intent: Intent) {
+        val reminderId = intent.getLongExtra(ReminderScheduler.EXTRA_REMINDER_ID, -1L)
+        if (reminderId <= 0L) return
+
+        val pendingResult = goAsync()
+        val app = context.applicationContext as PopApplication
+        PopNotificationChannels.ensureCreated(context)
+
+        CoroutineScope(Dispatchers.IO).launch {
+            try {
+                val record = app.container.database.popDao().getReminderWithNoteById(reminderId)
+                    ?: return@launch
+                val reminder = record.reminder
+                val status = ReminderStatus.fromName(reminder.status)
+                if (!status.isActive()) return@launch
+
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    val granted = ContextCompat.checkSelfPermission(
+                        context,
+                        Manifest.permission.POST_NOTIFICATIONS
+                    ) == PackageManager.PERMISSION_GRANTED
+                    if (!granted) return@launch
+                }
+
+                val repeatRule = RepeatRule.fromName(reminder.repeatRule)
+                val linePrefix = reminder.lineIndex?.let { "[${NoteLineParser.formatLineBadge(it)}] " }.orEmpty()
+                val title = "$linePrefix${reminder.title}"
+                val noteTitle = record.note.title.ifBlank { "Catatan tanpa judul" }
+                val contentText = buildString {
+                    append(noteTitle)
+                    if (repeatRule != RepeatRule.NONE) {
+                        append("  ·  ")
+                        append(repeatRule.displayLabel)
+                    }
+                }
+
+                val openIntent = Intent(context, MainActivity::class.java).apply {
+                    flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
+                    putExtra(ReminderScheduler.EXTRA_NOTE_ID, reminder.noteId)
+                    if (reminder.lineIndex != null) {
+                        putExtra(ReminderScheduler.EXTRA_LINE_INDEX, reminder.lineIndex)
+                    }
+                }
+                val contentPendingIntent = PendingIntent.getActivity(
+                    context,
+                    reminderId.toRequestCode() + 10_000,
+                    openIntent,
+                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+                )
+
+                val doneIntent = Intent(context, ReminderActionReceiver::class.java).apply {
+                    action = ReminderActionReceiver.ACTION_DONE
+                    putExtra(ReminderScheduler.EXTRA_REMINDER_ID, reminderId)
+                }
+                val donePendingIntent = PendingIntent.getBroadcast(
+                    context,
+                    reminderId.toRequestCode() + 20_000,
+                    doneIntent,
+                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+                )
+
+                val snoozeIntent = Intent(context, ReminderActionReceiver::class.java).apply {
+                    action = ReminderActionReceiver.ACTION_SNOOZE_15M
+                    putExtra(ReminderScheduler.EXTRA_REMINDER_ID, reminderId)
+                }
+                val snoozePendingIntent = PendingIntent.getBroadcast(
+                    context,
+                    reminderId.toRequestCode() + 30_000,
+                    snoozeIntent,
+                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+                )
+
+                val notification = NotificationCompat.Builder(
+                    context,
+                    PopNotificationChannels.REMINDERS_CHANNEL_ID
+                )
+                    .setSmallIcon(R.drawable.ic_pop_bell)
+                    .setContentTitle(title)
+                    .setContentText(contentText)
+                    .setStyle(
+                        NotificationCompat.BigTextStyle()
+                            .bigText(
+                                buildString {
+                                    append(contentText)
+                                    val snippet = reminder.lineSnippet
+                                    if (!snippet.isNullOrBlank() && snippet != reminder.title) {
+                                        append("\n")
+                                        append("“")
+                                        append(snippet)
+                                        append("”")
+                                    }
+                                }
+                            )
+                    )
+                    .setPriority(NotificationCompat.PRIORITY_HIGH)
+                    .setCategory(NotificationCompat.CATEGORY_REMINDER)
+                    .setAutoCancel(true)
+                    .setContentIntent(contentPendingIntent)
+                    .addAction(
+                        R.drawable.ic_pop_check,
+                        context.getString(R.string.action_done),
+                        donePendingIntent
+                    )
+                    .addAction(
+                        R.drawable.ic_pop_snooze,
+                        context.getString(R.string.action_snooze_15m),
+                        snoozePendingIntent
+                    )
+                    .build()
+
+                NotificationManagerCompat.from(context).notify(
+                    reminderId.toRequestCode(),
+                    notification
+                )
+            } finally {
+                pendingResult.finish()
+            }
+        }
+    }
+}

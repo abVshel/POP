@@ -594,20 +594,42 @@ fun PopSlidingToggle(
     onSelect: (Int) -> Unit,
     modifier: Modifier = Modifier
 ) {
+    PopSlidingToggle(
+        options = listOf(leftLabel, rightLabel),
+        selectedIndex = selectedIndex,
+        onSelect = onSelect,
+        modifier = modifier
+    )
+}
+
+/**
+ * Compact sliding multi-option filter toggle (e.g., Aktif / Hari Ini / Selesai)
+ * with spring-damped sliding indicator matching editorial monochrome styling.
+ */
+@Composable
+fun PopSlidingToggle(
+    options: List<String>,
+    selectedIndex: Int,
+    onSelect: (Int) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    if (options.isEmpty()) return
     val colors = PopTheme.colors
     val containerShape = RoundedCornerShape(PopTheme.radii.sharp)
+    val safeIndex = selectedIndex.coerceIn(0, options.lastIndex)
+    val defaultWidth = (78 * options.size).dp
 
     BoxWithConstraints(
         modifier = modifier
-            .width(156.dp)
+            .width(defaultWidth)
             .height(32.dp)
             .background(colors.surface, containerShape)
             .border(PopTheme.radii.borderWidth, colors.borderHairline, containerShape)
             .padding(2.dp)
     ) {
-        val segmentWidth = maxWidth / 2
+        val segmentWidth = maxWidth / options.size
         val indicatorOffset by animateDpAsState(
-            targetValue = if (selectedIndex == 0) 0.dp else segmentWidth,
+            targetValue = segmentWidth * safeIndex,
             animationSpec = spring(
                 dampingRatio = 0.84f,
                 stiffness = Spring.StiffnessMediumLow
@@ -625,18 +647,14 @@ fun PopSlidingToggle(
         )
 
         Row(modifier = Modifier.fillMaxWidth().fillMaxHeight()) {
-            ToggleOption(
-                label = leftLabel,
-                selected = selectedIndex == 0,
-                onClick = { onSelect(0) },
-                modifier = Modifier.weight(1f).fillMaxHeight()
-            )
-            ToggleOption(
-                label = rightLabel,
-                selected = selectedIndex == 1,
-                onClick = { onSelect(1) },
-                modifier = Modifier.weight(1f).fillMaxHeight()
-            )
+            options.forEachIndexed { index, label ->
+                ToggleOption(
+                    label = label,
+                    selected = safeIndex == index,
+                    onClick = { onSelect(index) },
+                    modifier = Modifier.weight(1f).fillMaxHeight()
+                )
+            }
         }
     }
 }

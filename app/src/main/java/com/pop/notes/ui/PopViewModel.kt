@@ -10,6 +10,7 @@ import com.pop.notes.data.model.RepeatRule
 import com.pop.notes.data.preferences.ThemePreferences
 import com.pop.notes.data.repository.PopRepository
 import com.pop.notes.ui.util.PopDateFormatters
+import com.pop.notes.ui.util.ReminderSearchMatcher
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -30,6 +31,12 @@ enum class DashboardTab {
     NOTES
 }
 
+enum class ReminderFilter {
+    ACTIVE,
+    TODAY,
+    COMPLETED
+}
+
 data class PopFeedback(
     val id: Long = System.nanoTime(),
     val message: String,
@@ -40,10 +47,14 @@ data class PopUiState(
     val isLoading: Boolean = true,
     val errorMessage: String? = null,
     val selectedTab: DashboardTab = DashboardTab.REMINDERS,
-    val searchQuery: String = "",
+    val reminderFilter: ReminderFilter = ReminderFilter.ACTIVE,
+    val reminderSearchQuery: String = "",
+    val noteSearchQuery: String = "",
     val showArchivedNotes: Boolean = false,
+    val totalReminderCount: Int = 0,
     val overdueReminders: List<ReminderWithNote> = emptyList(),
     val todayReminders: List<ReminderWithNote> = emptyList(),
+    val dueTodayReminders: List<ReminderWithNote> = emptyList(),
     val upcomingReminders: List<ReminderWithNote> = emptyList(),
     val completedReminders: List<ReminderWithNote> = emptyList(),
     val pinnedNotes: List<NoteWithReminders> = emptyList(),
@@ -60,7 +71,9 @@ data class PopUiState(
 
 private data class FilterState(
     val tab: DashboardTab = DashboardTab.REMINDERS,
-    val query: String = "",
+    val reminderFilter: ReminderFilter = ReminderFilter.ACTIVE,
+    val reminderQuery: String = "",
+    val noteQuery: String = "",
     val showArchived: Boolean = false,
     val feedback: PopFeedback? = null,
     val error: String? = null
@@ -80,7 +93,7 @@ class PopViewModel(
     private val visibleNotesFlow: Flow<List<NoteWithReminders>> = combine(
         filterState,
         retryTrigger
-    ) { filter, _ -> filter.query to filter.showArchived }
+    ) { filter, _ -> filter.noteQuery to filter.showArchived }
         .flatMapLatest { (query, archived) ->
             if (archived) {
                 repository.observeArchivedNotes(query)
@@ -107,12 +120,19 @@ class PopViewModel(
         val zone = ZoneId.systemDefault()
         val today = LocalDate.now(zone)
 
+        val matchedReminders = if (filter.reminderQuery.isBlank()) {
+            reminders
+        } else {
+            reminders.filter { ReminderSearchMatcher.matches(it, filter.reminderQuery, zone) }
+        }
+
         val overdue = mutableListOf<ReminderWithNote>()
         val todayList = mutableListOf<ReminderWithNote>()
+        val dueToday = mutableListOf<ReminderWithNote>()
         val upcoming = mutableListOf<ReminderWithNote>()
         val completed = mutableListOf<ReminderWithNote>()
 
-        reminders.forEach { item ->
+        matchedReminders.forEach { item ->
             val status = ReminderStatus.fromName(item.reminder.status)
             if (status == ReminderStatus.DONE) {
                 completed.add(item)
@@ -120,6 +140,9 @@ class PopViewModel(
                 val triggerDate = Instant.ofEpochMilli(item.reminder.triggerAtMillis)
                     .atZone(zone)
                     .toLocalDate()
+                if (triggerDate == today) {
+                    dueToday.add(item)
+                }
                 when {
                     item.reminder.triggerAtMillis < now -> overdue.add(item)
                     triggerDate == today -> todayList.add(item)
@@ -135,10 +158,14 @@ class PopViewModel(
             isLoading = false,
             errorMessage = filter.error,
             selectedTab = filter.tab,
-            searchQuery = filter.query,
+            reminderFilter = filter.reminderFilter,
+            reminderSearchQuery = filter.reminderQuery,
+            noteSearchQuery = filter.noteQuery,
             showArchivedNotes = filter.showArchived,
+            totalReminderCount = reminders.size,
             overdueReminders = overdue,
             todayReminders = todayList,
+            dueTodayReminders = dueToday,
             upcomingReminders = upcoming,
             completedReminders = completed.sortedByDescending { it.reminder.updatedAt },
             pinnedNotes = pinned,
@@ -170,8 +197,16 @@ class PopViewModel(
         filterState.update { it.copy(tab = tab) }
     }
 
-    fun updateSearchQuery(query: String) {
-        filterState.update { it.copy(query = query) }
+    fun selectReminderFilter(reminderFilter: ReminderFilter) {
+        filterState.update { it.copy(reminderFilter = reminderFilter) }
+    }
+
+    fun updateReminderSearchQuery(query: String) {
+        filterState.update { it.copy(reminderQuery = query) }
+    }
+
+    fun updateNoteSearchQuery(query: String) {
+        filterState.update { it.copy(noteQuery = query) }
     }
 
     fun setShowArchivedNotes(showArchived: Boolean) {
@@ -315,6 +350,25 @@ class PopViewModel(
         }
     }
 
+    fun completeRemindersFromChecklist(reminderIds: List<Long>) {
+        if (reminderIds.isEmpty()) return
+        viewModelScope.launch {
+            runCatching {
+                reminderIds.map { repository.completeReminder(it) }
+            }.onSuccess { results ->
+                val repeatedResult = results.firstOrNull { it.repeated && it.nextTriggerAtMillis != null }
+                if (repeatedResult?.nextTriggerAtMillis != null) {
+                    val nextLabel = PopDateFormatters.formatRelativeDateTime(repeatedResult.nextTriggerAtMillis)
+                    postFeedback("Checklist selesai · diulang $nextLabel")
+                } else {
+                    postFeedback("Checklist & alarm selesai")
+                }
+            }.onFailure {
+                postFeedback("Gagal menyinkronkan pengingat", isError = true)
+            }
+        }
+    }
+
     fun reopenReminder(reminderId: Long) {
         viewModelScope.launch {
             runCatching {
@@ -348,6 +402,20 @@ class PopViewModel(
                 postFeedback("Pengingat dihapus")
             }.onFailure {
                 postFeedback("Gagal menghapus pengingat", isError = true)
+            }
+        }
+    }
+
+    fun clearCompletedReminders() {
+        viewModelScope.launch {
+            runCatching {
+                repository.clearCompletedReminders()
+            }.onSuccess { count ->
+                if (count > 0) {
+                    postFeedback("$count pengingat selesai dibersihkan")
+                }
+            }.onFailure {
+                postFeedback("Gagal membersihkan pengingat selesai", isError = true)
             }
         }
     }

@@ -201,6 +201,22 @@ object PopDenseAsciiArt {
         "·  .                 :%+· "
     )
 
+    /** Calm dense halftone check emblem for empty Completed Reminders filter. */
+    val EMPTY_COMPLETED: List<String> = listOf(
+        "·  .     .::::::::.     .  ·",
+        "      .:+%%######%%+:.      ",
+        "    .:+%%#+=::::=+#%%+:.    ",
+        "   .:%%+:          :+%%:.   ",
+        "   :%%+          .:+  +%%:  ",
+        "   :%%:        :+%@@+ :%%:  ",
+        "   :%%:  :+: .+%@@@+: :%%:  ",
+        "   :%%+ :+%@+%@@@+:   +%%:  ",
+        "   .:%%+: +@@@@+:   :+%%:.  ",
+        "    .:+%%#+:+%+: .=#%%+:.   ",
+        "      .:+%%######%%+:.      ",
+        "·  .     .::::::::.     .  ·"
+    )
+
     /** Atmospheric 4-point POP halftone spark & radial shimmer wave for Splash backdrop. */
     val SPLASH_HALFTONE_BACKDROP: List<String> = listOf(
         "·  .  :      ·        +        ·      :  .  ·",

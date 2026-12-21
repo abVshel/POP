@@ -2,7 +2,9 @@ package com.pop.notes.ui.screens
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
@@ -12,6 +14,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -41,12 +44,16 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -54,6 +61,8 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.pop.notes.R
 import com.pop.notes.data.local.ReminderEntity
 import com.pop.notes.data.model.NoteLineParser
+import com.pop.notes.data.model.ParsedNoteLine
+import com.pop.notes.data.model.ParsedTimeSuggestion
 import com.pop.notes.data.model.ReminderStatus
 import com.pop.notes.data.model.RepeatRule
 import com.pop.notes.ui.PopViewModel
@@ -64,6 +73,7 @@ import com.pop.notes.ui.components.PopButtonVariant
 import com.pop.notes.ui.components.PopCard
 import com.pop.notes.ui.components.PopDivider
 import com.pop.notes.ui.components.PopIconButton
+import com.pop.notes.ui.theme.PopMotion
 import com.pop.notes.ui.theme.PopTheme
 import com.pop.notes.ui.util.PopDateFormatters
 import kotlinx.coroutines.delay
@@ -87,7 +97,10 @@ fun NoteEditorScreen(
     val observedNote by observedNoteFlow.collectAsStateWithLifecycle(initialValue = null)
 
     var title by remember(initialNoteId) { mutableStateOf("") }
-    var content by remember(initialNoteId) { mutableStateOf("") }
+    var bodyField by remember(initialNoteId) { mutableStateOf(TextFieldValue("")) }
+    val content = bodyField.text
+    val bodyFocusRequester = remember { FocusRequester() }
+
     var isPinned by remember(initialNoteId) { mutableStateOf(false) }
     var isArchived by remember(initialNoteId) { mutableStateOf(false) }
     var lastSavedAt by remember(initialNoteId) { mutableStateOf<Long?>(null) }
@@ -106,7 +119,10 @@ fun NoteEditorScreen(
         val loaded = observedNote?.note ?: return@LaunchedEffect
         if (!initializedFromDb) {
             title = loaded.title
-            content = loaded.content
+            bodyField = TextFieldValue(
+                text = loaded.content,
+                selection = TextRange(loaded.content.length)
+            )
             isPinned = loaded.isPinned
             isArchived = loaded.isArchived
             initializedFromDb = true
@@ -121,6 +137,8 @@ fun NoteEditorScreen(
     }
 
     val parsedLines = remember(content) { NoteLineParser.parseNonEmptyLines(content) }
+    val checklistLines = remember(parsedLines) { parsedLines.filter { it.isChecklist } }
+    val checkedChecklistCount = remember(checklistLines) { checklistLines.count { it.isChecked } }
     val hasLines = parsedLines.isNotEmpty()
 
     LaunchedEffect(hasLines) {
@@ -129,8 +147,12 @@ fun NoteEditorScreen(
         }
     }
 
-    fun persistAndThen(showToast: Boolean, after: (Long) -> Unit) {
-        val hasText = title.isNotBlank() || content.isNotBlank()
+    fun persistAndThen(
+        overrideContent: String = content,
+        showToast: Boolean,
+        after: (Long) -> Unit
+    ) {
+        val hasText = title.isNotBlank() || overrideContent.isNotBlank()
         if (!hasText && currentNoteId <= 0L) {
             after(0L)
             return
@@ -138,7 +160,7 @@ fun NoteEditorScreen(
         viewModel.saveNote(
             noteId = currentNoteId.takeIf { it > 0L },
             title = title,
-            content = content,
+            content = overrideContent,
             isPinned = isPinned,
             showMessage = showToast,
             onSaved = { savedId ->
@@ -147,6 +169,65 @@ fun NoteEditorScreen(
                 after(savedId)
             }
         )
+    }
+
+    fun handleToggleChecklist(line: ParsedNoteLine) {
+        val updatedContent = NoteLineParser.toggleChecklistLine(content, line.index)
+        if (updatedContent == content) return
+        val nowChecked = !line.isChecked
+
+        bodyField = bodyField.copy(
+            text = updatedContent,
+            selection = TextRange(
+                bodyField.selection.start.coerceAtMost(updatedContent.length),
+                bodyField.selection.end.coerceAtMost(updatedContent.length)
+            )
+        )
+
+        val activeLineReminders = if (nowChecked) {
+            attachedReminders.filter {
+                it.lineIndex == line.index && ReminderStatus.fromName(it.status).isActive()
+            }
+        } else {
+            emptyList()
+        }
+
+        persistAndThen(
+            overrideContent = updatedContent,
+            showToast = false
+        ) {
+            if (activeLineReminders.isNotEmpty()) {
+                viewModel.completeRemindersFromChecklist(activeLineReminders.map { it.id })
+            }
+        }
+    }
+
+    fun openLineReminderDialog(line: ParsedNoteLine, prefill: ParsedTimeSuggestion?) {
+        persistAndThen(showToast = false) { savedId ->
+            if (savedId > 0L) {
+                val snippet = NoteLineParser.snippetForLine(line.text)
+                onOpenReminderEditor(
+                    ReminderDraftTarget(
+                        noteId = savedId,
+                        noteTitle = title.ifBlank { "Catatan tanpa judul" },
+                        lineIndex = line.index,
+                        lineSnippet = snippet,
+                        initialTitle = prefill?.cleanedLabel ?: snippet,
+                        initialTriggerAtMillis = prefill?.suggestedMillis,
+                        smartSuggestionLabel = prefill?.displayLabel
+                    )
+                )
+            }
+        }
+    }
+
+    fun handleInsertChecklist() {
+        val updated = NoteLineParser.insertChecklistLine(content)
+        bodyField = TextFieldValue(
+            text = updated,
+            selection = TextRange(updated.length)
+        )
+        runCatching { bodyFocusRequester.requestFocus() }
     }
 
     fun handleBack() {
@@ -274,11 +355,12 @@ fun NoteEditorScreen(
                 )
             }
 
-            // Simplified Single-Row Action Strip
-            Row(
+            // Action Strip: Pengingat, Checklist shortcut, Pilih Baris, and subtle line/checklist summary
+            FlowRow(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+                itemVerticalAlignment = Alignment.CenterVertically
             ) {
                 PopButton(
                     text = "Pengingat",
@@ -293,7 +375,9 @@ fun NoteEditorScreen(
                                         noteId = savedId,
                                         noteTitle = title.ifBlank { "Catatan tanpa judul" },
                                         initialTitle = title.ifBlank {
-                                            parsedLines.firstOrNull()?.text.orEmpty()
+                                            parsedLines.firstOrNull()?.cleanText
+                                                ?.ifEmpty { parsedLines.firstOrNull()?.text.orEmpty() }
+                                                .orEmpty()
                                         }
                                     )
                                 )
@@ -302,6 +386,13 @@ fun NoteEditorScreen(
                             }
                         }
                     }
+                )
+                PopButton(
+                    text = "Checklist",
+                    iconRes = R.drawable.ic_pop_check,
+                    variant = PopButtonVariant.Ghost,
+                    compact = true,
+                    onClick = ::handleInsertChecklist
                 )
                 PopButton(
                     text = if (showLinePicker) "Selesai Pilih" else "Pilih Baris",
@@ -319,12 +410,17 @@ fun NoteEditorScreen(
                         alpha = if (hasLines || showLinePicker) 1f else 0.45f
                     }
                 )
-                Spacer(modifier = Modifier.weight(1f))
                 if (parsedLines.isNotEmpty()) {
+                    val summaryLabel = if (checklistLines.isNotEmpty()) {
+                        "$checkedChecklistCount/${checklistLines.size} selesai"
+                    } else {
+                        "${parsedLines.size} baris"
+                    }
                     Text(
-                        text = "${parsedLines.size} baris",
+                        text = summaryLabel,
                         style = PopTheme.typography.timestamp,
-                        color = colors.textMuted
+                        color = colors.textMuted,
+                        modifier = Modifier.padding(start = 4.dp)
                     )
                 }
             }
@@ -335,7 +431,7 @@ fun NoteEditorScreen(
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .heightIn(min = 210.dp)
+                    .heightIn(min = 200.dp)
             ) {
                 if (content.isEmpty()) {
                     Text(
@@ -345,17 +441,43 @@ fun NoteEditorScreen(
                     )
                 }
                 BasicTextField(
-                    value = content,
-                    onValueChange = { content = it },
+                    value = bodyField,
+                    onValueChange = { bodyField = it },
                     textStyle = PopTheme.typography.noteBody.copy(color = colors.textPrimary),
                     cursorBrush = SolidColor(colors.accent),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .heightIn(min = 210.dp)
+                        .heightIn(min = 200.dp)
+                        .focusRequester(bodyFocusRequester)
                 )
             }
 
-            // Animated Line-Level Reminder Picker ("Pilih Baris")
+            // Interactive Checklist Preview (shown automatically when note has [ ] / [x] lines and Pilih Baris is closed)
+            AnimatedVisibility(
+                visible = !showLinePicker && checklistLines.isNotEmpty(),
+                enter = expandVertically(tween(220)) + fadeIn(tween(200)),
+                exit = shrinkVertically(tween(180)) + fadeOut(tween(140))
+            ) {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    PopDivider(
+                        label = "Checklist · $checkedChecklistCount/${checklistLines.size}"
+                    )
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        checklistLines.forEach { line ->
+                            val lineReminders = attachedReminders.filter { it.lineIndex == line.index }
+                            InteractiveNoteLineRow(
+                                line = line,
+                                lineReminders = lineReminders,
+                                isHighlighted = highlightLineIndex == line.index,
+                                onToggleChecklist = { handleToggleChecklist(line) },
+                                onOpenReminder = { prefill -> openLineReminderDialog(line, prefill) }
+                            )
+                        }
+                    }
+                }
+            }
+
+            // Animated Line-Level Reminder Picker ("Pilih Baris" — includes interactive checklist toggles)
             AnimatedVisibility(
                 visible = showLinePicker,
                 enter = expandVertically(tween(240)) + fadeIn(tween(220)),
@@ -373,79 +495,13 @@ fun NoteEditorScreen(
                         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                             parsedLines.forEach { line ->
                                 val lineReminders = attachedReminders.filter { it.lineIndex == line.index }
-                                val hasAlarm = lineReminders.isNotEmpty()
-                                val isHighlighted = highlightLineIndex == line.index
-                                val shape = RoundedCornerShape(PopTheme.radii.sharp)
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .background(
-                                            if (isHighlighted || hasAlarm) colors.surfaceElevated else colors.surface,
-                                            shape
-                                        )
-                                        .border(
-                                            PopTheme.radii.borderWidth,
-                                            when {
-                                                isHighlighted -> colors.accent
-                                                hasAlarm -> colors.borderStrong
-                                                else -> colors.borderHairline
-                                            },
-                                            shape
-                                        )
-                                        .clickable(
-                                            interactionSource = remember { MutableInteractionSource() },
-                                            indication = null
-                                        ) {
-                                            persistAndThen(showToast = false) { savedId ->
-                                                if (savedId > 0L) {
-                                                    val snippet = NoteLineParser.snippetForLine(line.text)
-                                                    onOpenReminderEditor(
-                                                        ReminderDraftTarget(
-                                                            noteId = savedId,
-                                                            noteTitle = title.ifBlank { "Catatan tanpa judul" },
-                                                            lineIndex = line.index,
-                                                            lineSnippet = snippet,
-                                                            initialTitle = snippet
-                                                        )
-                                                    )
-                                                }
-                                            }
-                                        }
-                                        .padding(horizontal = 12.dp, vertical = 10.dp),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Text(
-                                        text = if (hasAlarm || isHighlighted) "◈" else "·",
-                                        style = PopTheme.typography.codeLine,
-                                        color = if (hasAlarm || isHighlighted) colors.textPrimary else colors.textMuted
-                                    )
-                                    Spacer(modifier = Modifier.width(10.dp))
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text(
-                                            text = line.text,
-                                            style = PopTheme.typography.bodyMedium,
-                                            color = colors.textPrimary,
-                                            maxLines = 2,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                        if (hasAlarm) {
-                                            Spacer(modifier = Modifier.height(2.dp))
-                                            val next = lineReminders.first()
-                                            Text(
-                                                text = PopDateFormatters.formatRelativeDateTime(next.triggerAtMillis),
-                                                style = PopTheme.typography.timestamp,
-                                                color = colors.statusSnoozed
-                                            )
-                                        }
-                                    }
-                                    Spacer(modifier = Modifier.width(PopTheme.spacing.xs))
-                                    Icon(
-                                        painter = painterResource(id = R.drawable.ic_pop_bell),
-                                        contentDescription = "Tambahkan pengingat untuk baris ini",
-                                        tint = if (hasAlarm) colors.textPrimary else colors.textMuted,
-                                        modifier = Modifier.size(16.dp)
-                                    )
-                                }
+                                InteractiveNoteLineRow(
+                                    line = line,
+                                    lineReminders = lineReminders,
+                                    isHighlighted = highlightLineIndex == line.index,
+                                    onToggleChecklist = { handleToggleChecklist(line) },
+                                    onOpenReminder = { prefill -> openLineReminderDialog(line, prefill) }
+                                )
                             }
                         }
                     }
@@ -480,6 +536,191 @@ fun NoteEditorScreen(
 
             Spacer(modifier = Modifier.height(PopTheme.spacing.xxl))
         }
+    }
+}
+
+@Composable
+private fun InteractiveNoteLineRow(
+    line: ParsedNoteLine,
+    lineReminders: List<ReminderEntity>,
+    isHighlighted: Boolean,
+    onToggleChecklist: () -> Unit,
+    onOpenReminder: (ParsedTimeSuggestion?) -> Unit
+) {
+    val colors = PopTheme.colors
+    val activeReminders = remember(lineReminders) {
+        lineReminders.filter { ReminderStatus.fromName(it.status).isActive() }
+    }
+    val hasActiveAlarm = activeReminders.isNotEmpty()
+    val hasAnyAlarm = lineReminders.isNotEmpty()
+    val suggestion = if (!hasAnyAlarm && !line.isChecked) line.timeSuggestion else null
+    val shape = RoundedCornerShape(PopTheme.radii.sharp)
+
+    val textColor by animateColorAsState(
+        targetValue = if (line.isChecklist && line.isChecked) colors.textMuted else colors.textPrimary,
+        animationSpec = tween(durationMillis = PopMotion.standardMs),
+        label = "checklist_line_text"
+    )
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(
+                if (isHighlighted || hasActiveAlarm) colors.surfaceElevated else colors.surface,
+                shape
+            )
+            .border(
+                PopTheme.radii.borderWidth,
+                when {
+                    isHighlighted -> colors.accent
+                    hasActiveAlarm -> colors.borderStrong
+                    else -> colors.borderHairline
+                },
+                shape
+            )
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null
+            ) { onOpenReminder(suggestion) }
+            .padding(horizontal = 12.dp, vertical = 10.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            if (line.isChecklist) {
+                AsciiCheckboxToggle(
+                    checked = line.isChecked,
+                    onToggle = onToggleChecklist
+                )
+                Spacer(modifier = Modifier.width(10.dp))
+            } else {
+                Text(
+                    text = if (hasActiveAlarm || isHighlighted) "◈" else "·",
+                    style = PopTheme.typography.codeLine,
+                    color = if (hasActiveAlarm || isHighlighted) colors.textPrimary else colors.textMuted
+                )
+                Spacer(modifier = Modifier.width(10.dp))
+            }
+
+            val displayText = if (line.isChecklist) {
+                line.cleanText.ifEmpty { "Item checklist…" }
+            } else {
+                line.text
+            }
+            val isEmptyPlaceholder = line.isChecklist && line.cleanText.isEmpty()
+
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = displayText,
+                    style = PopTheme.typography.bodyMedium.copy(
+                        textDecoration = if (line.isChecklist && line.isChecked && !isEmptyPlaceholder) {
+                            TextDecoration.LineThrough
+                        } else {
+                            TextDecoration.None
+                        }
+                    ),
+                    color = if (isEmptyPlaceholder) colors.textMuted else textColor,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+                if (hasAnyAlarm) {
+                    Spacer(modifier = Modifier.height(2.dp))
+                    val targetReminder = activeReminders.firstOrNull() ?: lineReminders.first()
+                    val isReminderDone = !ReminderStatus.fromName(targetReminder.status).isActive()
+                    Text(
+                        text = if (isReminderDone) {
+                            "Selesai · ${PopDateFormatters.formatRelativeDateTime(targetReminder.triggerAtMillis)}"
+                        } else {
+                            PopDateFormatters.formatRelativeDateTime(targetReminder.triggerAtMillis)
+                        },
+                        style = PopTheme.typography.timestamp,
+                        color = if (isReminderDone) colors.statusDone else colors.statusSnoozed
+                    )
+                }
+            }
+
+            Spacer(modifier = Modifier.width(PopTheme.spacing.xs))
+            Icon(
+                painter = painterResource(id = R.drawable.ic_pop_bell),
+                contentDescription = "Tambahkan pengingat untuk baris ini",
+                tint = if (hasActiveAlarm) colors.textPrimary else colors.textMuted,
+                modifier = Modifier.size(16.dp)
+            )
+        }
+
+        // Smart Time suggestion chip when a time expression is detected, unchecked, and no alarm exists yet
+        AnimatedVisibility(
+            visible = suggestion != null,
+            enter = expandVertically(tween(200)) + fadeIn(tween(200)),
+            exit = shrinkVertically(tween(160)) + fadeOut(tween(140))
+        ) {
+            suggestion?.let { detected ->
+                SmartTimeSuggestionChip(
+                    displayLabel = detected.displayLabel,
+                    onClick = { onOpenReminder(detected) },
+                    modifier = Modifier.padding(
+                        start = if (line.isChecklist) 36.dp else 20.dp,
+                        top = 8.dp
+                    )
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun AsciiCheckboxToggle(
+    checked: Boolean,
+    onToggle: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val colors = PopTheme.colors
+    val interactionSource = remember { MutableInteractionSource() }
+    val pressed by interactionSource.collectIsPressedAsState()
+    val scale by animateFloatAsState(
+        targetValue = if (pressed) 0.90f else 1f,
+        animationSpec = spring(dampingRatio = 0.7f, stiffness = 640f),
+        label = "ascii_chk_scale"
+    )
+    val fg by animateColorAsState(
+        targetValue = if (checked) colors.statusDone else colors.textSecondary,
+        animationSpec = tween(durationMillis = PopMotion.standardMs),
+        label = "ascii_chk_fg"
+    )
+    val bg by animateColorAsState(
+        targetValue = if (checked) colors.badgeBackground else colors.surfaceElevated,
+        animationSpec = tween(durationMillis = PopMotion.standardMs),
+        label = "ascii_chk_bg"
+    )
+    val border by animateColorAsState(
+        targetValue = if (checked) colors.statusDone.copy(alpha = 0.55f) else colors.borderStrong,
+        animationSpec = tween(durationMillis = PopMotion.standardMs),
+        label = "ascii_chk_border"
+    )
+    val shape = RoundedCornerShape(PopTheme.radii.sharp)
+
+    Box(
+        modifier = modifier
+            .graphicsLayer {
+                scaleX = scale
+                scaleY = scale
+            }
+            .background(bg, shape)
+            .border(PopTheme.radii.borderWidth, border, shape)
+            .clickable(
+                interactionSource = interactionSource,
+                indication = null,
+                onClick = onToggle
+            )
+            .padding(horizontal = 5.dp, vertical = 2.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(
+            text = if (checked) "[✓]" else "[ ]",
+            style = PopTheme.typography.codeLine,
+            color = fg
+        )
     }
 }
 
@@ -601,5 +842,58 @@ private fun EditorAttachedReminderCard(
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun SmartTimeSuggestionChip(
+    displayLabel: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val colors = PopTheme.colors
+    val interactionSource = remember { MutableInteractionSource() }
+    val pressed by interactionSource.collectIsPressedAsState()
+    val scale by animateFloatAsState(
+        targetValue = if (pressed) 0.96f else 1f,
+        animationSpec = spring(dampingRatio = 0.72f, stiffness = 620f),
+        label = "smart_chip_scale"
+    )
+    val bg by animateColorAsState(
+        targetValue = if (pressed) colors.surfacePressed else colors.surfaceElevated,
+        animationSpec = tween(durationMillis = PopMotion.microMs),
+        label = "smart_chip_bg"
+    )
+    val shape = RoundedCornerShape(PopTheme.radii.sharp)
+
+    Row(
+        modifier = modifier
+            .graphicsLayer {
+                scaleX = scale
+                scaleY = scale
+            }
+            .background(bg, shape)
+            .border(PopTheme.radii.borderWidth, colors.borderStrong, shape)
+            .clickable(
+                interactionSource = interactionSource,
+                indication = null,
+                onClick = onClick
+            )
+            .padding(horizontal = 9.dp, vertical = 5.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(
+            text = "◈",
+            style = PopTheme.typography.badge,
+            color = colors.textPrimary
+        )
+        Spacer(modifier = Modifier.width(5.dp))
+        Text(
+            text = "Pasang $displayLabel",
+            style = PopTheme.typography.badge,
+            color = colors.textSecondary,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
     }
 }

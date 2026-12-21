@@ -17,6 +17,7 @@ import com.pop.notes.alarm.ReminderScheduler.Companion.toRequestCode
 import com.pop.notes.data.model.NoteLineParser
 import com.pop.notes.data.model.ReminderStatus
 import com.pop.notes.data.model.RepeatRule
+import com.pop.notes.widget.PopRemindersWidgetProvider
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -137,6 +138,7 @@ class ReminderAlarmReceiver : BroadcastReceiver() {
                     reminderId.toRequestCode(),
                     notification
                 )
+                PopRemindersWidgetProvider.requestRefresh(context)
             } finally {
                 pendingResult.finish()
             }

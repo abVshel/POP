@@ -46,7 +46,9 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import com.pop.notes.alarm.ReminderScheduler
+import com.pop.notes.ui.DashboardTab
 import com.pop.notes.ui.PopViewModel
+import com.pop.notes.ui.ReminderFilter
 import com.pop.notes.ui.components.AsciiDisintegrationOverlay
 import com.pop.notes.ui.components.PopDotMatrixBackdrop
 import com.pop.notes.ui.components.PopFeedbackBanner
@@ -57,14 +59,23 @@ import com.pop.notes.ui.screens.NoteEditorScreen
 import com.pop.notes.ui.screens.ReminderDraftTarget
 import com.pop.notes.ui.screens.ReminderEditorDialog
 import com.pop.notes.ui.theme.PopTheme
+import com.pop.notes.widget.PopRemindersWidgetProvider
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 
-data class DeepLinkRequest(
-    val noteId: Long,
-    val lineIndex: Int?
-)
+sealed class DeepLinkRequest {
+    data class OpenNote(
+        val noteId: Long,
+        val lineIndex: Int?,
+        val token: Long = System.nanoTime()
+    ) : DeepLinkRequest()
+
+    data class OpenReminders(
+        val openNewReminderDialog: Boolean,
+        val token: Long = System.nanoTime()
+    ) : DeepLinkRequest()
+}
 
 class MainActivity : ComponentActivity() {
 
@@ -112,6 +123,15 @@ class MainActivity : ComponentActivity() {
 
     private fun captureDeepLink(intent: Intent?) {
         if (intent == null) return
+        val openNewReminder = intent.getBooleanExtra(PopRemindersWidgetProvider.EXTRA_OPEN_NEW_REMINDER, false)
+        val openTab = intent.getStringExtra(PopRemindersWidgetProvider.EXTRA_OPEN_TAB)
+        if (openNewReminder || openTab == PopRemindersWidgetProvider.TAB_REMINDERS) {
+            pendingDeepLink.value = DeepLinkRequest.OpenReminders(openNewReminderDialog = openNewReminder)
+            intent.removeExtra(PopRemindersWidgetProvider.EXTRA_OPEN_NEW_REMINDER)
+            intent.removeExtra(PopRemindersWidgetProvider.EXTRA_OPEN_TAB)
+            return
+        }
+
         val noteId = intent.getLongExtra(ReminderScheduler.EXTRA_NOTE_ID, -1L)
         if (noteId > 0L) {
             val lineIndex = if (intent.hasExtra(ReminderScheduler.EXTRA_LINE_INDEX)) {
@@ -119,7 +139,7 @@ class MainActivity : ComponentActivity() {
             } else {
                 null
             }
-            pendingDeepLink.value = DeepLinkRequest(noteId = noteId, lineIndex = lineIndex)
+            pendingDeepLink.value = DeepLinkRequest.OpenNote(noteId = noteId, lineIndex = lineIndex)
             intent.removeExtra(ReminderScheduler.EXTRA_NOTE_ID)
             intent.removeExtra(ReminderScheduler.EXTRA_LINE_INDEX)
         }
@@ -174,14 +194,29 @@ private fun PopAppRoot(
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
-    // Deep-link from notification tap
+    // Deep-link from notification or Home Screen widget
     LaunchedEffect(deepLink) {
-        if (deepLink != null) {
-            val lineArg = deepLink.lineIndex ?: -1
-            navController.navigate("editor/${deepLink.noteId}?highlightLine=$lineArg") {
-                launchSingleTop = true
+        when (val req = deepLink) {
+            is DeepLinkRequest.OpenNote -> {
+                showSplash = false
+                val lineArg = req.lineIndex ?: -1
+                navController.navigate("editor/${req.noteId}?highlightLine=$lineArg") {
+                    launchSingleTop = true
+                }
+                onDeepLinkConsumed()
             }
-            onDeepLinkConsumed()
+            is DeepLinkRequest.OpenReminders -> {
+                showSplash = false
+                navController.popBackStack("dashboard", inclusive = false)
+                viewModel.selectTab(DashboardTab.REMINDERS)
+                viewModel.selectReminderFilter(ReminderFilter.ACTIVE)
+                if (req.openNewReminderDialog) {
+                    allowNotePickerInDialog = true
+                    reminderDraft = ReminderDraftTarget()
+                }
+                onDeepLinkConsumed()
+            }
+            null -> Unit
         }
     }
 
@@ -223,7 +258,9 @@ private fun PopAppRoot(
                         },
                         disintegrationController = disintegrationController,
                         onSelectTab = viewModel::selectTab,
-                        onSearchQueryChange = viewModel::updateSearchQuery,
+                        onSelectReminderFilter = viewModel::selectReminderFilter,
+                        onReminderSearchQueryChange = viewModel::updateReminderSearchQuery,
+                        onNoteSearchQueryChange = viewModel::updateNoteSearchQuery,
                         onToggleArchivedView = viewModel::setShowArchivedNotes,
                         onToggleTheme = viewModel::toggleTheme,
                         onRetry = viewModel::retry,
@@ -243,7 +280,9 @@ private fun PopAppRoot(
                         },
                         onCompleteReminder = viewModel::completeReminder,
                         onReopenReminder = viewModel::reopenReminder,
-                        onSnoozeReminder = viewModel::snoozeReminder
+                        onSnoozeReminder = viewModel::snoozeReminder,
+                        onDeleteReminder = viewModel::deleteReminder,
+                        onClearCompletedReminders = viewModel::clearCompletedReminders
                     )
                 }
 

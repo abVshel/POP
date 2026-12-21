@@ -18,7 +18,8 @@ data class CompletionResult(
 
 class PopRepository(
     private val dao: PopDao,
-    private val scheduler: ReminderScheduler
+    private val scheduler: ReminderScheduler,
+    private val onRemindersChanged: () -> Unit = {}
 ) {
 
     fun observeActiveNotes(query: String): Flow<List<NoteWithReminders>> =
@@ -110,6 +111,9 @@ class PopRepository(
         val reminders = dao.getRemindersForNote(noteId)
         reminders.forEach { scheduler.cancel(it.id) }
         dao.deleteNoteById(noteId)
+        if (reminders.isNotEmpty()) {
+            onRemindersChanged()
+        }
     }
 
     suspend fun saveReminder(
@@ -160,6 +164,7 @@ class PopRepository(
             entity.id
         }
         scheduler.schedule(entity.copy(id = savedId))
+        onRemindersChanged()
         return savedId
     }
 
@@ -197,6 +202,8 @@ class PopRepository(
             )
             scheduler.cancel(reminderId)
             CompletionResult(repeated = false, nextTriggerAtMillis = null)
+        }.also {
+            onRemindersChanged()
         }
     }
 
@@ -224,6 +231,7 @@ class PopRepository(
                 updatedAt = now
             )
         )
+        onRemindersChanged()
     }
 
     suspend fun snoozeReminder(reminderId: Long, snoozeMinutes: Int): Long? {
@@ -246,16 +254,25 @@ class PopRepository(
                 updatedAt = now
             )
         )
+        onRemindersChanged()
         return nextTrigger
     }
 
     suspend fun deleteReminder(reminderId: Long) {
         scheduler.cancel(reminderId)
         dao.deleteReminderById(reminderId)
+        onRemindersChanged()
+    }
+
+    suspend fun clearCompletedReminders(): Int {
+        return dao.deleteCompletedReminders().also {
+            onRemindersChanged()
+        }
     }
 
     suspend fun rescheduleAllActiveReminders() {
         val active = dao.getActiveRemindersForScheduling()
         scheduler.rescheduleAll(active)
+        onRemindersChanged()
     }
 }

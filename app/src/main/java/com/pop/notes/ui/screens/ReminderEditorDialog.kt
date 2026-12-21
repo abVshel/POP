@@ -78,7 +78,8 @@ data class ReminderDraftTarget(
     val lineSnippet: String? = null,
     val initialTitle: String = "",
     val initialTriggerAtMillis: Long? = null,
-    val initialRepeatRule: RepeatRule = RepeatRule.NONE
+    val initialRepeatRule: RepeatRule = RepeatRule.NONE,
+    val smartSuggestionLabel: String? = null
 )
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
@@ -103,7 +104,7 @@ fun ReminderEditorDialog(
     val zone = ZoneId.systemDefault()
 
     val defaultDateTime = remember(target.initialTriggerAtMillis) {
-        if (target.initialTriggerAtMillis != null && target.initialTriggerAtMillis > System.currentTimeMillis()) {
+        if (target.initialTriggerAtMillis != null && target.initialTriggerAtMillis > System.currentTimeMillis() - 60_000L) {
             Instant.ofEpochMilli(target.initialTriggerAtMillis).atZone(zone).toLocalDateTime()
         } else {
             LocalDateTime.now(zone).plusHours(1).withSecond(0).withNano(0)
@@ -220,6 +221,14 @@ fun ReminderEditorDialog(
                         Spacer(modifier = Modifier.width(6.dp))
                         PopBadge(text = "Baris catatan")
                     }
+                }
+                if (!target.smartSuggestionLabel.isNullOrBlank()) {
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Text(
+                        text = "◈ Waktu terdeteksi: ${target.smartSuggestionLabel}",
+                        style = PopTheme.typography.timestamp,
+                        color = colors.textMuted
+                    )
                 }
                 Spacer(modifier = Modifier.height(PopTheme.spacing.md))
             }

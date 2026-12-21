@@ -48,6 +48,9 @@ interface PopDao {
     @Query("SELECT * FROM reminders WHERE status IN ('PENDING', 'SNOOZED') ORDER BY triggerAtMillis ASC")
     suspend fun getActiveRemindersForScheduling(): List<ReminderEntity>
 
+    @Query("SELECT * FROM reminders WHERE status IN ('PENDING', 'SNOOZED') ORDER BY triggerAtMillis ASC LIMIT :limit")
+    suspend fun getUpcomingActiveReminders(limit: Int): List<ReminderEntity>
+
     @Query("SELECT * FROM reminders WHERE noteId = :noteId")
     suspend fun getRemindersForNote(noteId: Long): List<ReminderEntity>
 
@@ -77,6 +80,9 @@ interface PopDao {
 
     @Query("DELETE FROM reminders WHERE id = :reminderId")
     suspend fun deleteReminderById(reminderId: Long)
+
+    @Query("DELETE FROM reminders WHERE status = 'DONE'")
+    suspend fun deleteCompletedReminders(): Int
 
     @Query(
         """

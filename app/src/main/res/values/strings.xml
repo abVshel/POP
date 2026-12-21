@@ -4,4 +4,12 @@
     <string name="notification_channel_desc">Notifikasi pengingat yang terhubung langsung ke catatan POP</string>
     <string name="action_done">Selesai</string>
     <string name="action_snooze_15m">Tunda 15m</string>
+
+    <!-- Home Screen Widget -->
+    <string name="widget_label">POP · Pengingat Terdekat</string>
+    <string name="widget_description">Menampilkan hingga 3 pengingat aktif terdekat dengan pintasan tambah cepat.</string>
+    <string name="widget_subtitle_default">Pengingat Terdekat</string>
+    <string name="widget_add_reminder">Tambah pengingat baru</string>
+    <string name="widget_empty_title">Tidak ada pengingat terdekat</string>
+    <string name="widget_empty_subtitle">Ketuk + untuk menambahkan</string>
 </resources>

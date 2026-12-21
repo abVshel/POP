@@ -1,5 +1,6 @@
 package com.pop.notes.ui.screens
 
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
@@ -9,6 +10,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
@@ -46,10 +48,12 @@ import androidx.compose.ui.unit.dp
 import com.pop.notes.R
 import com.pop.notes.data.local.NoteWithReminders
 import com.pop.notes.data.local.ReminderWithNote
+import com.pop.notes.data.model.NoteLineParser
 import com.pop.notes.data.model.ReminderStatus
 import com.pop.notes.data.model.RepeatRule
 import com.pop.notes.ui.DashboardTab
 import com.pop.notes.ui.PopUiState
+import com.pop.notes.ui.ReminderFilter
 import com.pop.notes.ui.components.AsciiDisintegrationController
 import com.pop.notes.ui.components.PopAsciiLogo
 import com.pop.notes.ui.components.PopBadge
@@ -79,7 +83,9 @@ fun DashboardScreen(
     onOpenExactAlarmSettings: () -> Unit,
     disintegrationController: AsciiDisintegrationController,
     onSelectTab: (DashboardTab) -> Unit,
-    onSearchQueryChange: (String) -> Unit,
+    onSelectReminderFilter: (ReminderFilter) -> Unit,
+    onReminderSearchQueryChange: (String) -> Unit,
+    onNoteSearchQueryChange: (String) -> Unit,
     onToggleArchivedView: (Boolean) -> Unit,
     onToggleTheme: () -> Unit,
     onRetry: () -> Unit,
@@ -92,24 +98,51 @@ fun DashboardScreen(
     onCompleteReminder: (reminderId: Long) -> Unit,
     onReopenReminder: (reminderId: Long) -> Unit,
     onSnoozeReminder: (reminderId: Long, minutes: Int) -> Unit,
+    onDeleteReminder: (reminderId: Long) -> Unit,
+    onClearCompletedReminders: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val colors = PopTheme.colors
-    var showSearch by remember { mutableStateOf(false) }
-    var showCompletedSection by remember { mutableStateOf(false) }
+    var showReminderSearch by remember { mutableStateOf(false) }
+    var showNoteSearch by remember { mutableStateOf(false) }
     var dismissPermissionCard by remember { mutableStateOf(false) }
 
-    val hasNoReminders = state.overdueReminders.isEmpty() &&
-        state.todayReminders.isEmpty() &&
-        state.upcomingReminders.isEmpty() &&
-        state.completedReminders.isEmpty()
+    val isRemindersTab = state.selectedTab == DashboardTab.REMINDERS
+    val isSearchOpen = if (isRemindersTab) {
+        showReminderSearch || state.reminderSearchQuery.isNotEmpty()
+    } else {
+        showNoteSearch || state.noteSearchQuery.isNotEmpty()
+    }
+    val activeSearchQuery = if (isRemindersTab) state.reminderSearchQuery else state.noteSearchQuery
 
     val hasNoVisibleNotes = state.pinnedNotes.isEmpty() && state.unpinnedNotes.isEmpty()
-    val isInArchiveView = state.selectedTab == DashboardTab.NOTES && state.showArchivedNotes
+    val hasVisibleRemindersInCurrentFilter = when (state.reminderFilter) {
+        ReminderFilter.ACTIVE -> state.activeReminderCount > 0
+        ReminderFilter.TODAY -> state.dueTodayReminders.isNotEmpty()
+        ReminderFilter.COMPLETED -> state.completedReminders.isNotEmpty()
+    }
 
-    // Hide the floating primary button in Archive view or whenever an empty state shows its own CTA.
-    val hasInlineEmptyCta = (state.selectedTab == DashboardTab.REMINDERS && hasNoReminders) ||
-        (state.selectedTab == DashboardTab.NOTES && hasNoVisibleNotes && state.searchQuery.isBlank() && !state.showArchivedNotes)
+    // Show FAB only when there are visible items in an actionable view (never on Selesai, Arsip, empty search, or when empty state displays its own CTA).
+    val shouldShowFab = !state.isLoading && state.errorMessage == null && if (isRemindersTab) {
+        state.reminderFilter != ReminderFilter.COMPLETED && hasVisibleRemindersInCurrentFilter
+    } else {
+        !state.showArchivedNotes && !hasNoVisibleNotes
+    }
+
+    fun openEditDialogFor(item: ReminderWithNote) {
+        onOpenReminderEditor(
+            ReminderDraftTarget(
+                reminderId = item.reminder.id,
+                noteId = item.note.id,
+                noteTitle = item.note.title,
+                lineIndex = item.reminder.lineIndex,
+                lineSnippet = item.reminder.lineSnippet,
+                initialTitle = item.reminder.title,
+                initialTriggerAtMillis = item.reminder.triggerAtMillis,
+                initialRepeatRule = RepeatRule.fromName(item.reminder.repeatRule)
+            )
+        )
+    }
 
     Box(modifier = modifier.fillMaxSize()) {
         Column(modifier = Modifier.fillMaxSize()) {
@@ -132,26 +165,27 @@ fun DashboardScreen(
                             color = colors.textMuted
                         )
                     }
-                    AnimatedVisibility(
-                        visible = state.selectedTab == DashboardTab.NOTES,
-                        enter = fadeIn(tween(180)) + scaleIn(tween(180), initialScale = 0.85f),
-                        exit = fadeOut(tween(140)) + scaleOut(tween(140), targetScale = 0.85f)
-                    ) {
-                        Row {
-                            PopIconButton(
-                                iconRes = R.drawable.ic_pop_search,
-                                contentDescription = "Cari catatan",
-                                tint = if (showSearch || state.searchQuery.isNotEmpty()) colors.textPrimary else colors.textMuted,
-                                onClick = {
-                                    showSearch = !showSearch
-                                    if (!showSearch && state.searchQuery.isNotEmpty()) {
-                                        onSearchQueryChange("")
-                                    }
+                    PopIconButton(
+                        iconRes = R.drawable.ic_pop_search,
+                        contentDescription = if (isRemindersTab) "Cari pengingat" else "Cari catatan",
+                        tint = if (isSearchOpen) colors.textPrimary else colors.textMuted,
+                        onClick = {
+                            if (isRemindersTab) {
+                                val next = !showReminderSearch
+                                showReminderSearch = next
+                                if (!next && state.reminderSearchQuery.isNotEmpty()) {
+                                    onReminderSearchQueryChange("")
                                 }
-                            )
-                            Spacer(modifier = Modifier.width(PopTheme.spacing.xs))
+                            } else {
+                                val next = !showNoteSearch
+                                showNoteSearch = next
+                                if (!next && state.noteSearchQuery.isNotEmpty()) {
+                                    onNoteSearchQueryChange("")
+                                }
+                            }
                         }
-                    }
+                    )
+                    Spacer(modifier = Modifier.width(PopTheme.spacing.xs))
                     PopIconButton(
                         iconRes = R.drawable.ic_pop_theme,
                         contentDescription = "Ganti tema terang/gelap",
@@ -167,36 +201,76 @@ fun DashboardScreen(
                     leftCount = state.activeReminderCount,
                     rightLabel = "Catatan",
                     rightCount = state.visibleNoteCount,
-                    selectedIndex = if (state.selectedTab == DashboardTab.REMINDERS) 0 else 1,
+                    selectedIndex = if (isRemindersTab) 0 else 1,
                     onSelect = { idx ->
-                        onSelectTab(if (idx == 0) DashboardTab.REMINDERS else DashboardTab.NOTES)
+                        val nextTab = if (idx == 0) DashboardTab.REMINDERS else DashboardTab.NOTES
+                        if (nextTab != state.selectedTab) {
+                            // Neatly close empty search bar when switching tabs
+                            if (isRemindersTab && state.reminderSearchQuery.isBlank()) {
+                                showReminderSearch = false
+                            } else if (!isRemindersTab && state.noteSearchQuery.isBlank()) {
+                                showNoteSearch = false
+                            }
+                            onSelectTab(nextTab)
+                        }
                     }
                 )
 
-                // Notes tab animated search & Aktif/Arsip sliding toggle
+                // Editorial Search Bar (available on both Pengingat & Catatan tabs)
                 AnimatedVisibility(
-                    visible = state.selectedTab == DashboardTab.NOTES && showSearch,
+                    visible = isSearchOpen,
                     enter = expandVertically(tween(220)) + fadeIn(tween(200)),
                     exit = shrinkVertically(tween(180)) + fadeOut(tween(150))
                 ) {
                     Column {
                         Spacer(modifier = Modifier.height(PopTheme.spacing.sm))
                         PopTextField(
-                            value = state.searchQuery,
-                            onValueChange = onSearchQueryChange,
-                            placeholder = "Cari judul atau isi catatan…",
+                            value = activeSearchQuery,
+                            onValueChange = { q ->
+                                if (isRemindersTab) {
+                                    onReminderSearchQueryChange(q)
+                                } else {
+                                    onNoteSearchQueryChange(q)
+                                }
+                            },
+                            placeholder = if (isRemindersTab) {
+                                "Cari pengingat…"
+                            } else {
+                                "Cari judul atau isi catatan…"
+                            },
                             leadingIcon = R.drawable.ic_pop_search
                         )
                     }
                 }
 
-                AnimatedVisibility(
-                    visible = state.selectedTab == DashboardTab.NOTES,
-                    enter = expandVertically(tween(220)) + fadeIn(tween(200)),
-                    exit = shrinkVertically(tween(180)) + fadeOut(tween(150))
-                ) {
-                    Column {
-                        Spacer(modifier = Modifier.height(10.dp))
+                Spacer(modifier = Modifier.height(10.dp))
+
+                // Quick Sliding Sub-Filter Bar (unified height & spring animation across tabs)
+                AnimatedContent(
+                    targetState = state.selectedTab,
+                    transitionSpec = {
+                        fadeIn(tween(180)) togetherWith fadeOut(tween(140))
+                    },
+                    label = "subfilter_bar"
+                ) { tab ->
+                    if (tab == DashboardTab.REMINDERS) {
+                        PopSlidingToggle(
+                            options = listOf("Aktif", "Hari Ini", "Selesai"),
+                            selectedIndex = when (state.reminderFilter) {
+                                ReminderFilter.ACTIVE -> 0
+                                ReminderFilter.TODAY -> 1
+                                ReminderFilter.COMPLETED -> 2
+                            },
+                            onSelect = { idx ->
+                                val nextFilter = when (idx) {
+                                    1 -> ReminderFilter.TODAY
+                                    2 -> ReminderFilter.COMPLETED
+                                    else -> ReminderFilter.ACTIVE
+                                }
+                                onSelectReminderFilter(nextFilter)
+                            }
+                        )
+                    } else {
                         PopSlidingToggle(
                             leftLabel = "Aktif",
                             rightLabel = "Arsip",
@@ -218,7 +292,8 @@ fun DashboardScreen(
                         onRetry = onRetry
                     )
                 }
-                state.selectedTab == DashboardTab.REMINDERS -> {
+                isRemindersTab -> {
+                    val nowMillis = System.currentTimeMillis()
                     LazyColumn(
                         modifier = Modifier.fillMaxSize(),
                         contentPadding = PaddingValues(
@@ -229,8 +304,11 @@ fun DashboardScreen(
                         ),
                         verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        // Notification & Exact Alarm Permission Banner
-                        if (!dismissPermissionCard && (!notificationsGranted || !exactAlarmsAllowed)) {
+                        // Notification & Exact Alarm Permission Banner (shown on actionable filters)
+                        if (state.reminderFilter != ReminderFilter.COMPLETED &&
+                            !dismissPermissionCard &&
+                            (!notificationsGranted || !exactAlarmsAllowed)
+                        ) {
                             item(key = "permission_banner") {
                                 PermissionNoticeCard(
                                     notificationsGranted = notificationsGranted,
@@ -242,164 +320,194 @@ fun DashboardScreen(
                             }
                         }
 
-                        if (hasNoReminders) {
-                            item(key = "empty_reminders") {
-                                PopEmptyState(
-                                    asciiLines = PopDenseAsciiArt.EMPTY_REMINDERS,
-                                    title = "Belum ada pengingat",
-                                    subtitle = "Tulis pengingat singkat agar tidak terlewat. Alarm tetap berbunyi tepat waktu.",
-                                    actionLabel = "Buat Pengingat",
-                                    onAction = { onOpenReminderEditor(ReminderDraftTarget()) }
-                                )
-                            }
-                        } else {
-                            if (state.overdueReminders.isNotEmpty()) {
-                                item(key = "hdr_overdue") {
-                                    PopDivider(
-                                        label = "Terlewat",
-                                        count = state.overdueReminders.size,
-                                        modifier = Modifier.padding(top = PopTheme.spacing.xs)
-                                    )
-                                }
-                                items(state.overdueReminders, key = { "r_ov_${it.reminder.id}" }) { item ->
-                                    ReminderRowCard(
-                                        item = item,
-                                        isOverdue = true,
-                                        disintegrationController = disintegrationController,
-                                        onOpenNote = { onOpenNote(item.note.id, item.reminder.lineIndex) },
-                                        onEdit = {
-                                            onOpenReminderEditor(
-                                                ReminderDraftTarget(
-                                                    reminderId = item.reminder.id,
-                                                    noteId = item.note.id,
-                                                    noteTitle = item.note.title,
-                                                    lineIndex = item.reminder.lineIndex,
-                                                    lineSnippet = item.reminder.lineSnippet,
-                                                    initialTitle = item.reminder.title,
-                                                    initialTriggerAtMillis = item.reminder.triggerAtMillis,
-                                                    initialRepeatRule = RepeatRule.fromName(item.reminder.repeatRule)
-                                                )
+                        when (state.reminderFilter) {
+                            ReminderFilter.ACTIVE -> {
+                                if (state.activeReminderCount == 0) {
+                                    item(key = "empty_reminders_active") {
+                                        if (state.reminderSearchQuery.isNotBlank()) {
+                                            PopEmptyState(
+                                                asciiLines = PopDenseAsciiArt.EMPTY_SEARCH,
+                                                title = "Belum ditemukan",
+                                                subtitle = "Tidak ada pengingat aktif yang cocok dengan “${state.reminderSearchQuery}”."
                                             )
-                                        },
-                                        onComplete = { onCompleteReminder(item.reminder.id) },
-                                        onReopen = { onReopenReminder(item.reminder.id) },
-                                        onSnooze = { min -> onSnoozeReminder(item.reminder.id, min) }
-                                    )
+                                        } else {
+                                            PopEmptyState(
+                                                asciiLines = PopDenseAsciiArt.EMPTY_REMINDERS,
+                                                title = "Belum ada pengingat",
+                                                subtitle = "Tulis pengingat singkat agar tidak terlewat. Alarm tetap berbunyi tepat waktu.",
+                                                actionLabel = "Buat Pengingat",
+                                                onAction = { onOpenReminderEditor(ReminderDraftTarget()) }
+                                            )
+                                        }
+                                    }
+                                } else {
+                                    if (state.overdueReminders.isNotEmpty()) {
+                                        item(key = "hdr_overdue") {
+                                            PopDivider(
+                                                label = "Terlewat",
+                                                count = state.overdueReminders.size,
+                                                modifier = Modifier.padding(top = PopTheme.spacing.xs)
+                                            )
+                                        }
+                                        items(state.overdueReminders, key = { "r_ov_${it.reminder.id}" }) { item ->
+                                            ReminderRowCard(
+                                                item = item,
+                                                isOverdue = true,
+                                                disintegrationController = disintegrationController,
+                                                onOpenNote = { onOpenNote(item.note.id, item.reminder.lineIndex) },
+                                                onEdit = { openEditDialogFor(item) },
+                                                onComplete = { onCompleteReminder(item.reminder.id) },
+                                                onReopen = { onReopenReminder(item.reminder.id) },
+                                                onSnooze = { min -> onSnoozeReminder(item.reminder.id, min) },
+                                                onDelete = { onDeleteReminder(item.reminder.id) }
+                                            )
+                                        }
+                                    }
+
+                                    if (state.todayReminders.isNotEmpty()) {
+                                        item(key = "hdr_today") {
+                                            PopDivider(
+                                                label = "Hari ini",
+                                                count = state.todayReminders.size,
+                                                modifier = Modifier.padding(top = PopTheme.spacing.xs)
+                                            )
+                                        }
+                                        items(state.todayReminders, key = { "r_td_${it.reminder.id}" }) { item ->
+                                            ReminderRowCard(
+                                                item = item,
+                                                isOverdue = false,
+                                                disintegrationController = disintegrationController,
+                                                onOpenNote = { onOpenNote(item.note.id, item.reminder.lineIndex) },
+                                                onEdit = { openEditDialogFor(item) },
+                                                onComplete = { onCompleteReminder(item.reminder.id) },
+                                                onReopen = { onReopenReminder(item.reminder.id) },
+                                                onSnooze = { min -> onSnoozeReminder(item.reminder.id, min) },
+                                                onDelete = { onDeleteReminder(item.reminder.id) }
+                                            )
+                                        }
+                                    }
+
+                                    if (state.upcomingReminders.isNotEmpty()) {
+                                        item(key = "hdr_upcoming") {
+                                            PopDivider(
+                                                label = "Mendatang",
+                                                count = state.upcomingReminders.size,
+                                                modifier = Modifier.padding(top = PopTheme.spacing.xs)
+                                            )
+                                        }
+                                        items(state.upcomingReminders, key = { "r_up_${it.reminder.id}" }) { item ->
+                                            ReminderRowCard(
+                                                item = item,
+                                                isOverdue = false,
+                                                disintegrationController = disintegrationController,
+                                                onOpenNote = { onOpenNote(item.note.id, item.reminder.lineIndex) },
+                                                onEdit = { openEditDialogFor(item) },
+                                                onComplete = { onCompleteReminder(item.reminder.id) },
+                                                onReopen = { onReopenReminder(item.reminder.id) },
+                                                onSnooze = { min -> onSnoozeReminder(item.reminder.id, min) },
+                                                onDelete = { onDeleteReminder(item.reminder.id) }
+                                            )
+                                        }
+                                    }
                                 }
                             }
 
-                            if (state.todayReminders.isNotEmpty()) {
-                                item(key = "hdr_today") {
-                                    PopDivider(
-                                        label = "Hari ini",
-                                        count = state.todayReminders.size,
-                                        modifier = Modifier.padding(top = PopTheme.spacing.xs)
-                                    )
-                                }
-                                items(state.todayReminders, key = { "r_td_${it.reminder.id}" }) { item ->
-                                    ReminderRowCard(
-                                        item = item,
-                                        isOverdue = false,
-                                        disintegrationController = disintegrationController,
-                                        onOpenNote = { onOpenNote(item.note.id, item.reminder.lineIndex) },
-                                        onEdit = {
-                                            onOpenReminderEditor(
-                                                ReminderDraftTarget(
-                                                    reminderId = item.reminder.id,
-                                                    noteId = item.note.id,
-                                                    noteTitle = item.note.title,
-                                                    lineIndex = item.reminder.lineIndex,
-                                                    lineSnippet = item.reminder.lineSnippet,
-                                                    initialTitle = item.reminder.title,
-                                                    initialTriggerAtMillis = item.reminder.triggerAtMillis,
-                                                    initialRepeatRule = RepeatRule.fromName(item.reminder.repeatRule)
-                                                )
+                            ReminderFilter.TODAY -> {
+                                if (state.dueTodayReminders.isEmpty()) {
+                                    item(key = "empty_reminders_today") {
+                                        if (state.reminderSearchQuery.isNotBlank()) {
+                                            PopEmptyState(
+                                                asciiLines = PopDenseAsciiArt.EMPTY_SEARCH,
+                                                title = "Belum ditemukan",
+                                                subtitle = "Tidak ada pengingat hari ini yang cocok dengan “${state.reminderSearchQuery}”."
                                             )
-                                        },
-                                        onComplete = { onCompleteReminder(item.reminder.id) },
-                                        onReopen = { onReopenReminder(item.reminder.id) },
-                                        onSnooze = { min -> onSnoozeReminder(item.reminder.id, min) }
-                                    )
-                                }
-                            }
-
-                            if (state.upcomingReminders.isNotEmpty()) {
-                                item(key = "hdr_upcoming") {
-                                    PopDivider(
-                                        label = "Mendatang",
-                                        count = state.upcomingReminders.size,
-                                        modifier = Modifier.padding(top = PopTheme.spacing.xs)
-                                    )
-                                }
-                                items(state.upcomingReminders, key = { "r_up_${it.reminder.id}" }) { item ->
-                                    ReminderRowCard(
-                                        item = item,
-                                        isOverdue = false,
-                                        disintegrationController = disintegrationController,
-                                        onOpenNote = { onOpenNote(item.note.id, item.reminder.lineIndex) },
-                                        onEdit = {
-                                            onOpenReminderEditor(
-                                                ReminderDraftTarget(
-                                                    reminderId = item.reminder.id,
-                                                    noteId = item.note.id,
-                                                    noteTitle = item.note.title,
-                                                    lineIndex = item.reminder.lineIndex,
-                                                    lineSnippet = item.reminder.lineSnippet,
-                                                    initialTitle = item.reminder.title,
-                                                    initialTriggerAtMillis = item.reminder.triggerAtMillis,
-                                                    initialRepeatRule = RepeatRule.fromName(item.reminder.repeatRule)
-                                                )
+                                        } else {
+                                            PopEmptyState(
+                                                asciiLines = PopDenseAsciiArt.EMPTY_REMINDERS,
+                                                title = "Hari ini lengang",
+                                                subtitle = "Belum ada pengingat yang jatuh tempo hari ini.",
+                                                actionLabel = "Buat Pengingat",
+                                                onAction = { onOpenReminderEditor(ReminderDraftTarget()) }
                                             )
-                                        },
-                                        onComplete = { onCompleteReminder(item.reminder.id) },
-                                        onReopen = { onReopenReminder(item.reminder.id) },
-                                        onSnooze = { min -> onSnoozeReminder(item.reminder.id, min) }
-                                    )
-                                }
-                            }
-
-                            if (state.completedReminders.isNotEmpty()) {
-                                item(key = "hdr_completed") {
-                                    Row(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .padding(top = PopTheme.spacing.sm)
-                                            .clickable(
-                                                interactionSource = remember { MutableInteractionSource() },
-                                                indication = null
-                                            ) { showCompletedSection = !showCompletedSection },
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
+                                        }
+                                    }
+                                } else {
+                                    item(key = "hdr_filter_today") {
                                         PopDivider(
-                                            label = if (showCompletedSection) "Selesai · Sembunyikan" else "Selesai · Tampilkan",
-                                            count = state.completedReminders.size
+                                            label = "Jatuh tempo hari ini",
+                                            count = state.dueTodayReminders.size,
+                                            modifier = Modifier.padding(top = PopTheme.spacing.xs)
+                                        )
+                                    }
+                                    items(state.dueTodayReminders, key = { "r_due_${it.reminder.id}" }) { item ->
+                                        ReminderRowCard(
+                                            item = item,
+                                            isOverdue = item.reminder.triggerAtMillis < nowMillis,
+                                            disintegrationController = disintegrationController,
+                                            onOpenNote = { onOpenNote(item.note.id, item.reminder.lineIndex) },
+                                            onEdit = { openEditDialogFor(item) },
+                                            onComplete = { onCompleteReminder(item.reminder.id) },
+                                            onReopen = { onReopenReminder(item.reminder.id) },
+                                            onSnooze = { min -> onSnoozeReminder(item.reminder.id, min) },
+                                            onDelete = { onDeleteReminder(item.reminder.id) }
                                         )
                                     }
                                 }
-                                if (showCompletedSection) {
+                            }
+
+                            ReminderFilter.COMPLETED -> {
+                                if (state.completedReminders.isEmpty()) {
+                                    item(key = "empty_reminders_completed") {
+                                        if (state.reminderSearchQuery.isNotBlank()) {
+                                            PopEmptyState(
+                                                asciiLines = PopDenseAsciiArt.EMPTY_SEARCH,
+                                                title = "Belum ditemukan",
+                                                subtitle = "Tidak ada pengingat selesai yang cocok dengan “${state.reminderSearchQuery}”."
+                                            )
+                                        } else {
+                                            PopEmptyState(
+                                                asciiLines = PopDenseAsciiArt.EMPTY_COMPLETED,
+                                                title = "Belum ada yang selesai",
+                                                subtitle = "Pengingat yang sudah Anda tuntaskan akan tersimpan rapi di sini."
+                                            )
+                                        }
+                                    }
+                                } else {
+                                    item(key = "hdr_filter_completed") {
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(top = PopTheme.spacing.xs),
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            PopDivider(
+                                                label = "Selesai",
+                                                count = state.completedReminders.size,
+                                                modifier = Modifier.weight(1f)
+                                            )
+                                            if (state.reminderSearchQuery.isBlank()) {
+                                                Spacer(modifier = Modifier.width(PopTheme.spacing.sm))
+                                                PopButton(
+                                                    text = "Bersihkan",
+                                                    iconRes = R.drawable.ic_pop_delete,
+                                                    variant = PopButtonVariant.Ghost,
+                                                    compact = true,
+                                                    onClick = onClearCompletedReminders
+                                                )
+                                            }
+                                        }
+                                    }
                                     items(state.completedReminders, key = { "r_dn_${it.reminder.id}" }) { item ->
                                         ReminderRowCard(
                                             item = item,
                                             isOverdue = false,
                                             disintegrationController = disintegrationController,
                                             onOpenNote = { onOpenNote(item.note.id, item.reminder.lineIndex) },
-                                            onEdit = {
-                                                onOpenReminderEditor(
-                                                    ReminderDraftTarget(
-                                                        reminderId = item.reminder.id,
-                                                        noteId = item.note.id,
-                                                        noteTitle = item.note.title,
-                                                        lineIndex = item.reminder.lineIndex,
-                                                        lineSnippet = item.reminder.lineSnippet,
-                                                        initialTitle = item.reminder.title,
-                                                        initialTriggerAtMillis = item.reminder.triggerAtMillis,
-                                                        initialRepeatRule = RepeatRule.fromName(item.reminder.repeatRule)
-                                                    )
-                                                )
-                                            },
+                                            onEdit = { openEditDialogFor(item) },
                                             onComplete = { onCompleteReminder(item.reminder.id) },
                                             onReopen = { onReopenReminder(item.reminder.id) },
-                                            onSnooze = { min -> onSnoozeReminder(item.reminder.id, min) }
+                                            onSnooze = { min -> onSnoozeReminder(item.reminder.id, min) },
+                                            onDelete = { onDeleteReminder(item.reminder.id) }
                                         )
                                     }
                                 }
@@ -421,11 +529,11 @@ fun DashboardScreen(
                     ) {
                         if (hasNoVisibleNotes) {
                             item(key = "empty_notes") {
-                                if (state.searchQuery.isNotBlank()) {
+                                if (state.noteSearchQuery.isNotBlank()) {
                                     PopEmptyState(
                                         asciiLines = PopDenseAsciiArt.EMPTY_SEARCH,
                                         title = "Belum ditemukan",
-                                        subtitle = "Tidak ada catatan yang cocok dengan “${state.searchQuery}”."
+                                        subtitle = "Tidak ada catatan yang cocok dengan “${state.noteSearchQuery}”."
                                     )
                                 } else if (state.showArchivedNotes) {
                                     PopEmptyState(
@@ -484,9 +592,9 @@ fun DashboardScreen(
             }
         }
 
-        // Primary Floating Action Button (hidden in Archive view or when empty state displays its own CTA)
+        // Primary Floating Action Button
         AnimatedVisibility(
-            visible = !hasInlineEmptyCta && !isInArchiveView && !state.isLoading && state.errorMessage == null,
+            visible = shouldShowFab,
             enter = fadeIn(tween(200)) + scaleIn(tween(200), initialScale = 0.9f),
             exit = fadeOut(tween(150)) + scaleOut(tween(150), targetScale = 0.9f),
             modifier = Modifier
@@ -586,7 +694,8 @@ private fun ReminderRowCard(
     onEdit: () -> Unit,
     onComplete: () -> Unit,
     onReopen: () -> Unit,
-    onSnooze: (Int) -> Unit
+    onSnooze: (Int) -> Unit,
+    onDelete: () -> Unit
 ) {
     val colors = PopTheme.colors
     val reminder = item.reminder
@@ -675,7 +784,7 @@ private fun ReminderRowCard(
                 overflow = TextOverflow.Ellipsis
             )
 
-            // Linked Note Jump Chip (uses subtle ASCII indicator instead of technical L01 code)
+            // Linked Note Jump Chip
             Row(
                 modifier = Modifier
                     .clickable(
@@ -749,10 +858,35 @@ private fun ReminderRowCard(
                     )
                 } else {
                     PopButton(
-                        text = "Aktifkan kembali",
+                        text = "Jadwalkan",
+                        iconRes = R.drawable.ic_pop_bell,
+                        variant = PopButtonVariant.Secondary,
+                        compact = true,
+                        onClick = { if (!isDisintegrating) onEdit() }
+                    )
+                    PopButton(
+                        text = "+1j",
+                        iconRes = R.drawable.ic_pop_snooze,
                         variant = PopButtonVariant.Ghost,
                         compact = true,
-                        onClick = onReopen
+                        onClick = { if (!isDisintegrating) onReopen() }
+                    )
+                    Spacer(modifier = Modifier.weight(1f))
+                    PopIconButton(
+                        iconRes = R.drawable.ic_pop_delete,
+                        contentDescription = "Hapus pengingat",
+                        tint = colors.textMuted,
+                        bordered = false,
+                        onClick = {
+                            if (!isDisintegrating) {
+                                isDisintegrating = true
+                                disintegrationController.triggerBurst(cardBounds, count = 48)
+                                scope.launch {
+                                    delay(220L)
+                                    onDelete()
+                                }
+                            }
+                        }
                     )
                 }
             }
@@ -777,6 +911,9 @@ private fun NoteRowCard(
         item.reminders
             .filter { ReminderStatus.fromName(it.status).isActive() }
             .sortedBy { it.triggerAtMillis }
+    }
+    val checklistProgress = remember(note.content) {
+        NoteLineParser.countChecklistProgress(note.content)
     }
     var cardBounds by remember { mutableStateOf<Rect?>(null) }
     var isDisintegrating by remember { mutableStateOf(false) }
@@ -837,21 +974,32 @@ private fun NoteRowCard(
                 )
             }
 
-            if (activeReminders.isNotEmpty()) {
+            if (activeReminders.isNotEmpty() || checklistProgress != null) {
                 FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalArrangement = Arrangement.spacedBy(6.dp),
                     modifier = Modifier.padding(top = 2.dp)
                 ) {
-                    val next = activeReminders.first()
-                    PopBadge(
-                        text = PopDateFormatters.formatRelativeDateTime(next.triggerAtMillis),
-                        iconRes = R.drawable.ic_pop_bell,
-                        textColor = colors.textPrimary,
-                        borderColor = colors.borderStrong
-                    )
-                    if (activeReminders.size > 1) {
-                        PopBadge(text = "+${activeReminders.size - 1} lainnya")
+                    checklistProgress?.let { (checked, total) ->
+                        val allDone = checked == total
+                        PopBadge(
+                            text = "$checked/$total selesai",
+                            iconRes = R.drawable.ic_pop_check,
+                            textColor = if (allDone) colors.statusDone else colors.textSecondary,
+                            borderColor = if (allDone) colors.statusDone.copy(alpha = 0.5f) else colors.borderHairline
+                        )
+                    }
+                    if (activeReminders.isNotEmpty()) {
+                        val next = activeReminders.first()
+                        PopBadge(
+                            text = PopDateFormatters.formatRelativeDateTime(next.triggerAtMillis),
+                            iconRes = R.drawable.ic_pop_bell,
+                            textColor = colors.textPrimary,
+                            borderColor = colors.borderStrong
+                        )
+                        if (activeReminders.size > 1) {
+                            PopBadge(text = "+${activeReminders.size - 1} lainnya")
+                        }
                     }
                 }
             }

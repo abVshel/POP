@@ -1,3 +1,17 @@
 <resources>
     <color name="pop_splash_bg">#141514</color>
+
+    <!-- Centralized Editorial Monochrome ASCII Widget Palette (sync with PopTokens.kt) -->
+    <color name="pop_widget_bg">#141514</color>
+    <color name="pop_widget_surface">#1A1B19</color>
+    <color name="pop_widget_surface_elevated">#222421</color>
+    <color name="pop_widget_border">#2F312D</color>
+    <color name="pop_widget_border_strong">#4E524B</color>
+    <color name="pop_widget_text_primary">#F2F2ED</color>
+    <color name="pop_widget_text_secondary">#C6C7C0</color>
+    <color name="pop_widget_text_muted">#858880</color>
+    <color name="pop_widget_accent">#E6E6E1</color>
+    <color name="pop_widget_on_accent">#141514</color>
+    <color name="pop_widget_status_overdue">#D98A7A</color>
+    <color name="pop_widget_status_snoozed">#C8BE94</color>
 </resources>

@@ -248,7 +248,7 @@ class PopViewModel(
             runCatching {
                 repository.deleteNote(noteId)
             }.onSuccess {
-                postFeedback("Catatan & alarm terkait dihapus")
+                postFeedback("Catatan & pengingat terkait dihapus")
                 onDeleted()
             }.onFailure {
                 postFeedback("Gagal menghapus catatan", isError = true)
@@ -290,7 +290,7 @@ class PopViewModel(
                 )
             }.onSuccess {
                 val whenLabel = PopDateFormatters.formatRelativeDateTime(triggerAtMillis)
-                postFeedback("Alarm dijadwalkan · $whenLabel")
+                postFeedback("Pengingat dijadwalkan · $whenLabel")
                 onSaved()
             }.onFailure {
                 postFeedback("Gagal menyimpan pengingat", isError = true)
@@ -332,7 +332,7 @@ class PopViewModel(
             runCatching {
                 repository.snoozeReminder(reminderId, minutes)
             }.onSuccess {
-                val label = if (minutes >= 60) "+${minutes / 60}j" else "+${minutes}m"
+                val label = if (minutes >= 60) "${minutes / 60} jam" else "$minutes menit"
                 postFeedback("Pengingat ditunda $label")
             }.onFailure {
                 postFeedback("Gagal menunda pengingat", isError = true)

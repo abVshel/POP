@@ -94,16 +94,18 @@ data class PopSpacing(
 @Immutable
 data class PopRadii(
     val none: Dp = 0.dp,
-    val sharp: Dp = 2.dp,
-    val subtle: Dp = 4.dp,
+    val sharp: Dp = 4.dp,
+    val subtle: Dp = 6.dp,
+    val pill: Dp = 8.dp,
     val borderWidth: Dp = 1.dp
 )
 
 object PopMotion {
     const val microMs: Int = 120
     const val standardMs: Int = 240
-    const val disintegrationMs: Int = 520
-    const val splashMs: Int = 900
+    const val themeTransitionMs: Int = 320
+    const val disintegrationMs: Int = 400
+    const val splashMs: Int = 850
     const val shakeMs: Int = 340
 }
 
@@ -117,28 +119,34 @@ data class PopTypography(
         letterSpacing = 3.sp,
         fontFeatureSettings = "tnum"
     ),
+    val greeting: TextStyle = TextStyle(
+        fontFamily = FontFamily.SansSerif,
+        fontWeight = FontWeight.Normal,
+        fontSize = 13.sp,
+        lineHeight = 18.sp,
+        letterSpacing = 0.sp
+    ),
     val sectionHeader: TextStyle = TextStyle(
-        fontFamily = FontFamily.Monospace,
-        fontWeight = FontWeight.Medium,
-        fontSize = 11.sp,
-        lineHeight = 14.sp,
-        letterSpacing = 1.6.sp,
-        fontFeatureSettings = "tnum"
+        fontFamily = FontFamily.SansSerif,
+        fontWeight = FontWeight.SemiBold,
+        fontSize = 13.sp,
+        lineHeight = 18.sp,
+        letterSpacing = 0.2.sp
     ),
     val timestamp: TextStyle = TextStyle(
         fontFamily = FontFamily.Monospace,
         fontWeight = FontWeight.Normal,
         fontSize = 11.sp,
         lineHeight = 14.sp,
-        letterSpacing = 0.5.sp,
+        letterSpacing = 0.3.sp,
         fontFeatureSettings = "tnum"
     ),
     val badge: TextStyle = TextStyle(
         fontFamily = FontFamily.Monospace,
         fontWeight = FontWeight.Medium,
-        fontSize = 10.sp,
-        lineHeight = 12.sp,
-        letterSpacing = 0.8.sp,
+        fontSize = 11.sp,
+        lineHeight = 14.sp,
+        letterSpacing = 0.2.sp,
         fontFeatureSettings = "tnum"
     ),
     val codeLine: TextStyle = TextStyle(
@@ -150,11 +158,11 @@ data class PopTypography(
         fontFeatureSettings = "tnum"
     ),
     val buttonLabel: TextStyle = TextStyle(
-        fontFamily = FontFamily.Monospace,
-        fontWeight = FontWeight.SemiBold,
-        fontSize = 12.sp,
-        lineHeight = 14.sp,
-        letterSpacing = 1.2.sp
+        fontFamily = FontFamily.SansSerif,
+        fontWeight = FontWeight.Medium,
+        fontSize = 13.sp,
+        lineHeight = 16.sp,
+        letterSpacing = 0.2.sp
     ),
     val noteTitle: TextStyle = TextStyle(
         fontFamily = FontFamily.SansSerif,

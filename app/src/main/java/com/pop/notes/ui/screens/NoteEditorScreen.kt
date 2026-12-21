@@ -1,6 +1,13 @@
 package com.pop.notes.ui.screens
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -30,11 +37,15 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
@@ -55,6 +66,8 @@ import com.pop.notes.ui.components.PopDivider
 import com.pop.notes.ui.components.PopIconButton
 import com.pop.notes.ui.theme.PopTheme
 import com.pop.notes.ui.util.PopDateFormatters
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -68,6 +81,7 @@ fun NoteEditorScreen(
     modifier: Modifier = Modifier
 ) {
     val colors = PopTheme.colors
+    val scope = rememberCoroutineScope()
     var currentNoteId by remember(initialNoteId) { mutableStateOf(initialNoteId) }
     val observedNoteFlow = remember(currentNoteId) { viewModel.observeNote(currentNoteId) }
     val observedNote by observedNoteFlow.collectAsStateWithLifecycle(initialValue = null)
@@ -76,10 +90,19 @@ fun NoteEditorScreen(
     var content by remember(initialNoteId) { mutableStateOf("") }
     var isPinned by remember(initialNoteId) { mutableStateOf(false) }
     var isArchived by remember(initialNoteId) { mutableStateOf(false) }
+    var lastSavedAt by remember(initialNoteId) { mutableStateOf<Long?>(null) }
     var initializedFromDb by remember(initialNoteId) { mutableStateOf(initialNoteId <= 0L) }
     var showLinePicker by remember(highlightLineIndex) { mutableStateOf(highlightLineIndex != null) }
 
-    LaunchedEffect(observedNote?.note?.id) {
+    var editorBounds by remember { mutableStateOf<Rect?>(null) }
+    var isDeletingEditor by remember { mutableStateOf(false) }
+    val editorAlpha by animateFloatAsState(
+        targetValue = if (isDeletingEditor) 0f else 1f,
+        animationSpec = tween(durationMillis = 180),
+        label = "editor_delete_alpha"
+    )
+
+    LaunchedEffect(observedNote?.note?.id, observedNote?.note?.updatedAt) {
         val loaded = observedNote?.note ?: return@LaunchedEffect
         if (!initializedFromDb) {
             title = loaded.title
@@ -88,6 +111,7 @@ fun NoteEditorScreen(
             isArchived = loaded.isArchived
             initializedFromDb = true
         }
+        lastSavedAt = loaded.updatedAt
     }
 
     val attachedReminders: List<ReminderEntity> = remember(observedNote?.reminders) {
@@ -97,6 +121,13 @@ fun NoteEditorScreen(
     }
 
     val parsedLines = remember(content) { NoteLineParser.parseNonEmptyLines(content) }
+    val hasLines = parsedLines.isNotEmpty()
+
+    LaunchedEffect(hasLines) {
+        if (!hasLines && showLinePicker) {
+            showLinePicker = false
+        }
+    }
 
     fun persistAndThen(showToast: Boolean, after: (Long) -> Unit) {
         val hasText = title.isNotBlank() || content.isNotBlank()
@@ -112,19 +143,38 @@ fun NoteEditorScreen(
             showMessage = showToast,
             onSaved = { savedId ->
                 currentNoteId = savedId
+                lastSavedAt = System.currentTimeMillis()
                 after(savedId)
             }
         )
     }
 
     fun handleBack() {
+        if (isDeletingEditor) return
         persistAndThen(showToast = false) { onBack() }
     }
 
     BackHandler(onBack = ::handleBack)
 
-    Column(modifier = modifier.fillMaxSize()) {
-        // Editor Top Bar
+    val statusText = remember(currentNoteId, lastSavedAt) {
+        when {
+            currentNoteId <= 0L -> "Catatan Baru"
+            lastSavedAt != null -> PopDateFormatters.formatSavedStatus(lastSavedAt!!)
+            else -> "Tersimpan"
+        }
+    }
+
+    Column(
+        modifier = modifier
+            .fillMaxSize()
+            .onGloballyPositioned { coords ->
+                if (coords.isAttached) {
+                    editorBounds = coords.boundsInRoot()
+                }
+            }
+            .graphicsLayer { alpha = editorAlpha }
+    ) {
+        // Clean Editor Top Bar
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -138,9 +188,11 @@ fun NoteEditorScreen(
             )
             Spacer(modifier = Modifier.width(PopTheme.spacing.sm))
             Text(
-                text = if (currentNoteId > 0L) "NOTE #${currentNoteId.toString().padStart(2, '0')}" else "CATATAN BARU",
-                style = PopTheme.typography.sectionHeader,
+                text = statusText,
+                style = PopTheme.typography.timestamp,
                 color = colors.textMuted,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f)
             )
             PopIconButton(
@@ -172,7 +224,14 @@ fun NoteEditorScreen(
                     tint = colors.statusOverdue,
                     bordered = false,
                     onClick = {
-                        viewModel.deleteNote(currentNoteId) { onBack() }
+                        if (!isDeletingEditor) {
+                            isDeletingEditor = true
+                            disintegrationController.triggerBurst(editorBounds, count = 60)
+                            scope.launch {
+                                delay(220L)
+                                viewModel.deleteNote(currentNoteId) { onBack() }
+                            }
+                        }
                     }
                 )
             }
@@ -199,7 +258,7 @@ fun NoteEditorScreen(
             Box(modifier = Modifier.fillMaxWidth()) {
                 if (title.isEmpty()) {
                     Text(
-                        text = "Judul catatan...",
+                        text = "Judul catatan…",
                         style = PopTheme.typography.editorTitle,
                         color = colors.textMuted
                     )
@@ -215,15 +274,14 @@ fun NoteEditorScreen(
                 )
             }
 
-            // Quick Metadata Bar + Whole-Note Reminder Trigger
-            FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(PopTheme.spacing.xs),
-                verticalArrangement = Arrangement.spacedBy(PopTheme.spacing.xs),
-                itemVerticalAlignment = Alignment.CenterVertically
+            // Simplified Single-Row Action Strip
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                PopBadge(text = "${parsedLines.size} BARIS")
                 PopButton(
-                    text = "+ Pengingat Catatan",
+                    text = "Pengingat",
                     iconRes = R.drawable.ic_pop_bell,
                     variant = PopButtonVariant.Secondary,
                     compact = true,
@@ -246,12 +304,29 @@ fun NoteEditorScreen(
                     }
                 )
                 PopButton(
-                    text = if (showLinePicker) "Tutup Baris" else "Baris → Alarm",
+                    text = if (showLinePicker) "Selesai Pilih" else "Pilih Baris",
                     iconRes = R.drawable.ic_pop_line_link,
                     variant = if (showLinePicker) PopButtonVariant.Primary else PopButtonVariant.Ghost,
                     compact = true,
-                    onClick = { showLinePicker = !showLinePicker }
+                    onClick = {
+                        if (!hasLines && !showLinePicker) {
+                            viewModel.postFeedback("Tulis isi catatan dulu untuk memilih baris")
+                        } else {
+                            showLinePicker = !showLinePicker
+                        }
+                    },
+                    modifier = Modifier.graphicsLayer {
+                        alpha = if (hasLines || showLinePicker) 1f else 0.45f
+                    }
                 )
+                Spacer(modifier = Modifier.weight(1f))
+                if (parsedLines.isNotEmpty()) {
+                    Text(
+                        text = "${parsedLines.size} baris",
+                        style = PopTheme.typography.timestamp,
+                        color = colors.textMuted
+                    )
+                }
             }
 
             PopDivider()
@@ -264,7 +339,7 @@ fun NoteEditorScreen(
             ) {
                 if (content.isEmpty()) {
                     Text(
-                        text = "Tulis catatan Anda di sini.\nSetiap baris baru bisa dijadikan pengingat terpisah melalui tombol [BARIS → ALARM].",
+                        text = "Tulis catatan Anda di sini…",
                         style = PopTheme.typography.noteBody,
                         color = colors.textMuted
                     )
@@ -280,183 +355,251 @@ fun NoteEditorScreen(
                 )
             }
 
-            // Line-Level Reminder Picker ("Tandai Baris -> Pengingat")
-            if (showLinePicker) {
-                PopDivider(label = "Pilih Baris untuk Pengingat", count = parsedLines.size)
-                if (parsedLines.isEmpty()) {
-                    Text(
-                        text = "[i] Tulis minimal satu baris pada isi catatan terlebih dahulu.",
-                        style = PopTheme.typography.timestamp,
-                        color = colors.textMuted
-                    )
-                } else {
-                    Column(verticalArrangement = Arrangement.spacedBy(PopTheme.spacing.xs)) {
-                        parsedLines.forEach { line ->
-                            val lineReminders = attachedReminders.filter { it.lineIndex == line.index }
-                            val isHighlighted = highlightLineIndex == line.index
-                            val shape = RoundedCornerShape(PopTheme.radii.sharp)
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .background(
-                                        if (isHighlighted) colors.surfaceElevated else colors.surface,
-                                        shape
-                                    )
-                                    .border(
-                                        PopTheme.radii.borderWidth,
-                                        if (isHighlighted) colors.accent else colors.borderHairline,
-                                        shape
-                                    )
-                                    .clickable(
-                                        interactionSource = remember { MutableInteractionSource() },
-                                        indication = null
-                                    ) {
-                                        persistAndThen(showToast = false) { savedId ->
-                                            if (savedId > 0L) {
-                                                val snippet = NoteLineParser.snippetForLine(line.text)
-                                                onOpenReminderEditor(
-                                                    ReminderDraftTarget(
-                                                        noteId = savedId,
-                                                        noteTitle = title.ifBlank { "Catatan tanpa judul" },
-                                                        lineIndex = line.index,
-                                                        lineSnippet = snippet,
-                                                        initialTitle = snippet
+            // Animated Line-Level Reminder Picker ("Pilih Baris")
+            AnimatedVisibility(
+                visible = showLinePicker,
+                enter = expandVertically(tween(240)) + fadeIn(tween(220)),
+                exit = shrinkVertically(tween(200)) + fadeOut(tween(160))
+            ) {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    PopDivider(label = "Ketuk baris untuk atur pengingat", count = parsedLines.size)
+                    if (parsedLines.isEmpty()) {
+                        Text(
+                            text = "Tulis minimal satu baris pada isi catatan terlebih dahulu.",
+                            style = PopTheme.typography.caption,
+                            color = colors.textMuted
+                        )
+                    } else {
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            parsedLines.forEach { line ->
+                                val lineReminders = attachedReminders.filter { it.lineIndex == line.index }
+                                val hasAlarm = lineReminders.isNotEmpty()
+                                val isHighlighted = highlightLineIndex == line.index
+                                val shape = RoundedCornerShape(PopTheme.radii.sharp)
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .background(
+                                            if (isHighlighted || hasAlarm) colors.surfaceElevated else colors.surface,
+                                            shape
+                                        )
+                                        .border(
+                                            PopTheme.radii.borderWidth,
+                                            when {
+                                                isHighlighted -> colors.accent
+                                                hasAlarm -> colors.borderStrong
+                                                else -> colors.borderHairline
+                                            },
+                                            shape
+                                        )
+                                        .clickable(
+                                            interactionSource = remember { MutableInteractionSource() },
+                                            indication = null
+                                        ) {
+                                            persistAndThen(showToast = false) { savedId ->
+                                                if (savedId > 0L) {
+                                                    val snippet = NoteLineParser.snippetForLine(line.text)
+                                                    onOpenReminderEditor(
+                                                        ReminderDraftTarget(
+                                                            noteId = savedId,
+                                                            noteTitle = title.ifBlank { "Catatan tanpa judul" },
+                                                            lineIndex = line.index,
+                                                            lineSnippet = snippet,
+                                                            initialTitle = snippet
+                                                        )
                                                     )
-                                                )
+                                                }
                                             }
                                         }
-                                    }
-                                    .padding(horizontal = PopTheme.spacing.sm, vertical = PopTheme.spacing.sm),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                PopBadge(
-                                    text = line.displayNumber,
-                                    textColor = if (isHighlighted) colors.onAccent else colors.badgeText,
-                                    backgroundColor = if (isHighlighted) colors.accent else colors.badgeBackground
-                                )
-                                Spacer(modifier = Modifier.width(PopTheme.spacing.sm))
-                                Column(modifier = Modifier.weight(1f)) {
+                                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
                                     Text(
-                                        text = line.text,
-                                        style = PopTheme.typography.bodyMedium,
-                                        color = colors.textPrimary,
-                                        maxLines = 2,
-                                        overflow = TextOverflow.Ellipsis
+                                        text = if (hasAlarm || isHighlighted) "◈" else "·",
+                                        style = PopTheme.typography.codeLine,
+                                        color = if (hasAlarm || isHighlighted) colors.textPrimary else colors.textMuted
                                     )
-                                    if (lineReminders.isNotEmpty()) {
-                                        Spacer(modifier = Modifier.height(2.dp))
-                                        val next = lineReminders.first()
+                                    Spacer(modifier = Modifier.width(10.dp))
+                                    Column(modifier = Modifier.weight(1f)) {
                                         Text(
-                                            text = "ALARM · ${PopDateFormatters.formatRelativeDateTime(next.triggerAtMillis)}",
-                                            style = PopTheme.typography.timestamp,
-                                            color = colors.statusSnoozed
+                                            text = line.text,
+                                            style = PopTheme.typography.bodyMedium,
+                                            color = colors.textPrimary,
+                                            maxLines = 2,
+                                            overflow = TextOverflow.Ellipsis
                                         )
+                                        if (hasAlarm) {
+                                            Spacer(modifier = Modifier.height(2.dp))
+                                            val next = lineReminders.first()
+                                            Text(
+                                                text = PopDateFormatters.formatRelativeDateTime(next.triggerAtMillis),
+                                                style = PopTheme.typography.timestamp,
+                                                color = colors.statusSnoozed
+                                            )
+                                        }
                                     }
+                                    Spacer(modifier = Modifier.width(PopTheme.spacing.xs))
+                                    Icon(
+                                        painter = painterResource(id = R.drawable.ic_pop_bell),
+                                        contentDescription = "Tambahkan pengingat untuk baris ini",
+                                        tint = if (hasAlarm) colors.textPrimary else colors.textMuted,
+                                        modifier = Modifier.size(16.dp)
+                                    )
                                 }
-                                Spacer(modifier = Modifier.width(PopTheme.spacing.xs))
-                                Icon(
-                                    painter = painterResource(id = R.drawable.ic_pop_bell),
-                                    contentDescription = "Tambahkan pengingat untuk baris ini",
-                                    tint = if (lineReminders.isNotEmpty()) colors.textPrimary else colors.textMuted,
-                                    modifier = Modifier.size(16.dp)
-                                )
                             }
                         }
                     }
                 }
             }
 
-            // Attached Reminders Section
-            if (attachedReminders.isNotEmpty()) {
-                Spacer(modifier = Modifier.height(PopTheme.spacing.xs))
-                PopDivider(label = "Pengingat Terhubung", count = attachedReminders.size)
-                Column(verticalArrangement = Arrangement.spacedBy(PopTheme.spacing.xs)) {
-                    attachedReminders.forEach { reminder ->
-                        val status = ReminderStatus.fromName(reminder.status)
-                        val isDone = status == ReminderStatus.DONE
-                        val repeatRule = RepeatRule.fromName(reminder.repeatRule)
-                        var cardBounds by remember { mutableStateOf<Rect?>(null) }
-
-                        PopCard(
-                            accented = !isDone,
-                            onBoundsChanged = { cardBounds = it },
-                            onClick = {
-                                onOpenReminderEditor(
-                                    ReminderDraftTarget(
-                                        reminderId = reminder.id,
-                                        noteId = currentNoteId,
-                                        noteTitle = title.ifBlank { "Catatan tanpa judul" },
-                                        lineIndex = reminder.lineIndex,
-                                        lineSnippet = reminder.lineSnippet,
-                                        initialTitle = reminder.title,
-                                        initialTriggerAtMillis = reminder.triggerAtMillis,
-                                        initialRepeatRule = repeatRule
-                                    )
-                                )
-                            }
-                        ) {
-                            Column(verticalArrangement = Arrangement.spacedBy(PopTheme.spacing.xs)) {
-                                FlowRow(
-                                    horizontalArrangement = Arrangement.spacedBy(PopTheme.spacing.xs),
-                                    verticalArrangement = Arrangement.spacedBy(PopTheme.spacing.xs)
-                                ) {
-                                    PopBadge(
-                                        text = if (reminder.lineIndex != null) {
-                                            NoteLineParser.formatLineBadge(reminder.lineIndex)
-                                        } else {
-                                            "CATATAN"
-                                        }
-                                    )
-                                    PopBadge(
-                                        text = PopDateFormatters.formatRelativeDateTime(reminder.triggerAtMillis),
-                                        textColor = if (isDone) colors.statusDone else colors.textPrimary
-                                    )
-                                    if (repeatRule != RepeatRule.NONE) {
-                                        PopBadge(text = repeatRule.shortBadge)
-                                    }
-                                }
-                                Text(
-                                    text = reminder.title,
-                                    style = PopTheme.typography.bodyMedium.copy(
-                                        textDecoration = if (isDone) TextDecoration.LineThrough else TextDecoration.None
-                                    ),
-                                    color = if (isDone) colors.textMuted else colors.textPrimary
-                                )
-                                Row(horizontalArrangement = Arrangement.spacedBy(PopTheme.spacing.xs)) {
-                                    if (!isDone) {
-                                        PopButton(
-                                            text = "Selesai",
-                                            iconRes = R.drawable.ic_pop_check,
-                                            variant = PopButtonVariant.Secondary,
-                                            compact = true,
-                                            onClick = {
-                                                disintegrationController.triggerBurst(cardBounds)
-                                                viewModel.completeReminder(reminder.id)
-                                            }
-                                        )
-                                        PopButton(
-                                            text = "+15m",
-                                            iconRes = R.drawable.ic_pop_snooze,
-                                            variant = PopButtonVariant.Ghost,
-                                            compact = true,
-                                            onClick = { viewModel.snoozeReminder(reminder.id, 15) }
-                                        )
-                                    } else {
-                                        PopButton(
-                                            text = "Aktifkan",
-                                            variant = PopButtonVariant.Ghost,
-                                            compact = true,
-                                            onClick = { viewModel.reopenReminder(reminder.id) }
-                                        )
-                                    }
-                                }
-                            }
+            // Animated Attached Reminders Section
+            AnimatedVisibility(
+                visible = attachedReminders.isNotEmpty(),
+                enter = expandVertically(tween(240)) + fadeIn(tween(220)),
+                exit = shrinkVertically(tween(200)) + fadeOut(tween(160))
+            ) {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Spacer(modifier = Modifier.height(PopTheme.spacing.xs))
+                    PopDivider(label = "Pengingat Terhubung", count = attachedReminders.size)
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        attachedReminders.forEach { reminder ->
+                            EditorAttachedReminderCard(
+                                reminder = reminder,
+                                noteId = currentNoteId,
+                                noteTitle = title.ifBlank { "Catatan tanpa judul" },
+                                disintegrationController = disintegrationController,
+                                onEdit = onOpenReminderEditor,
+                                onComplete = { viewModel.completeReminder(reminder.id) },
+                                onSnooze = { viewModel.snoozeReminder(reminder.id, 15) },
+                                onReopen = { viewModel.reopenReminder(reminder.id) }
+                            )
                         }
                     }
                 }
             }
 
             Spacer(modifier = Modifier.height(PopTheme.spacing.xxl))
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun EditorAttachedReminderCard(
+    reminder: ReminderEntity,
+    noteId: Long,
+    noteTitle: String,
+    disintegrationController: AsciiDisintegrationController,
+    onEdit: (ReminderDraftTarget) -> Unit,
+    onComplete: () -> Unit,
+    onSnooze: () -> Unit,
+    onReopen: () -> Unit
+) {
+    val colors = PopTheme.colors
+    val scope = rememberCoroutineScope()
+    val status = ReminderStatus.fromName(reminder.status)
+    val isDone = status == ReminderStatus.DONE
+    val repeatRule = RepeatRule.fromName(reminder.repeatRule)
+    var cardBounds by remember { mutableStateOf<Rect?>(null) }
+    var isDisintegrating by remember { mutableStateOf(false) }
+
+    val cardAlpha by animateFloatAsState(
+        targetValue = if (isDisintegrating) 0f else 1f,
+        animationSpec = tween(durationMillis = 180),
+        label = "attached_melt_alpha"
+    )
+    val cardScale by animateFloatAsState(
+        targetValue = if (isDisintegrating) 0.96f else 1f,
+        animationSpec = tween(durationMillis = 180),
+        label = "attached_melt_scale"
+    )
+
+    PopCard(
+        accented = !isDone,
+        onBoundsChanged = { cardBounds = it },
+        modifier = Modifier.graphicsLayer {
+            alpha = cardAlpha
+            scaleX = cardScale
+            scaleY = cardScale
+        },
+        onClick = {
+            if (!isDisintegrating) {
+                onEdit(
+                    ReminderDraftTarget(
+                        reminderId = reminder.id,
+                        noteId = noteId,
+                        noteTitle = noteTitle,
+                        lineIndex = reminder.lineIndex,
+                        lineSnippet = reminder.lineSnippet,
+                        initialTitle = reminder.title,
+                        initialTriggerAtMillis = reminder.triggerAtMillis,
+                        initialRepeatRule = repeatRule
+                    )
+                )
+            }
+        }
+    ) {
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                PopBadge(
+                    text = PopDateFormatters.formatRelativeDateTime(reminder.triggerAtMillis),
+                    iconRes = R.drawable.ic_pop_bell,
+                    textColor = if (isDone) colors.statusDone else colors.textPrimary
+                )
+                PopBadge(
+                    text = if (reminder.lineIndex != null) "Baris catatan" else "Catatan ini"
+                )
+                if (repeatRule != RepeatRule.NONE) {
+                    PopBadge(
+                        text = repeatRule.shortBadge,
+                        iconRes = R.drawable.ic_pop_repeat
+                    )
+                }
+            }
+            Text(
+                text = reminder.title,
+                style = PopTheme.typography.bodyMedium.copy(
+                    textDecoration = if (isDone) TextDecoration.LineThrough else TextDecoration.None
+                ),
+                color = if (isDone) colors.textMuted else colors.textPrimary
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (!isDone) {
+                    PopButton(
+                        text = "Selesai",
+                        iconRes = R.drawable.ic_pop_check,
+                        variant = PopButtonVariant.Secondary,
+                        compact = true,
+                        onClick = {
+                            if (!isDisintegrating) {
+                                isDisintegrating = true
+                                disintegrationController.triggerBurst(cardBounds)
+                                scope.launch {
+                                    delay(220L)
+                                    onComplete()
+                                }
+                            }
+                        }
+                    )
+                    PopButton(
+                        text = "+15m",
+                        iconRes = R.drawable.ic_pop_snooze,
+                        variant = PopButtonVariant.Ghost,
+                        compact = true,
+                        onClick = { if (!isDisintegrating) onSnooze() }
+                    )
+                } else {
+                    PopButton(
+                        text = "Aktifkan kembali",
+                        variant = PopButtonVariant.Ghost,
+                        compact = true,
+                        onClick = onReopen
+                    )
+                }
+            }
         }
     }
 }

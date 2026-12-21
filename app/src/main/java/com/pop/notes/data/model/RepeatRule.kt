@@ -7,10 +7,10 @@ enum class RepeatRule(
     val displayLabel: String,
     val shortBadge: String
 ) {
-    NONE("Sekali", "SEKALI"),
-    DAILY("Harian", "RPT:HARI"),
-    WEEKLY("Mingguan", "RPT:MINGGU"),
-    MONTHLY("Bulanan", "RPT:BULAN");
+    NONE("Sekali", "Sekali"),
+    DAILY("Harian", "Harian"),
+    WEEKLY("Mingguan", "Mingguan"),
+    MONTHLY("Bulanan", "Bulanan");
 
     fun computeNextTriggerMillis(
         currentTriggerMillis: Long,

@@ -1,6 +1,12 @@
 package com.pop.notes.ui.components
 
 import androidx.annotation.DrawableRes
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -9,11 +15,14 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -32,6 +41,7 @@ import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.res.painterResource
@@ -39,6 +49,7 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.pop.notes.R
+import com.pop.notes.ui.theme.PopMotion
 import com.pop.notes.ui.theme.PopTheme
 
 enum class PopButtonVariant {
@@ -62,12 +73,23 @@ fun PopButton(
     val interactionSource = remember { MutableInteractionSource() }
     val pressed by interactionSource.collectIsPressedAsState()
 
-    val backgroundColor = when (variant) {
+    val scale by animateFloatAsState(
+        targetValue = if (pressed && enabled) 0.96f else 1f,
+        animationSpec = spring(dampingRatio = 0.72f, stiffness = 620f),
+        label = "pop_btn_scale"
+    )
+
+    val targetBg = when (variant) {
         PopButtonVariant.Primary -> if (pressed) colors.textSecondary else colors.accent
         PopButtonVariant.Secondary -> if (pressed) colors.surfacePressed else colors.surfaceElevated
         PopButtonVariant.Ghost -> if (pressed) colors.surfacePressed else Color.Transparent
-        PopButtonVariant.Destructive -> if (pressed) colors.statusOverdue.copy(alpha = 0.25f) else Color.Transparent
+        PopButtonVariant.Destructive -> if (pressed) colors.statusOverdue.copy(alpha = 0.22f) else Color.Transparent
     }
+    val backgroundColor by animateColorAsState(
+        targetValue = targetBg,
+        animationSpec = tween(durationMillis = PopMotion.microMs),
+        label = "pop_btn_bg"
+    )
     val contentColor = when (variant) {
         PopButtonVariant.Primary -> colors.onAccent
         PopButtonVariant.Secondary -> colors.textPrimary
@@ -79,15 +101,19 @@ fun PopButton(
         PopButtonVariant.Primary -> colors.accent
         PopButtonVariant.Secondary -> colors.borderStrong
         PopButtonVariant.Ghost -> colors.borderHairline
-        PopButtonVariant.Destructive -> colors.statusOverdue.copy(alpha = 0.7f)
+        PopButtonVariant.Destructive -> colors.statusOverdue.copy(alpha = 0.65f)
     }.let { if (enabled) it else it.copy(alpha = 0.3f) }
 
     val shape = RoundedCornerShape(PopTheme.radii.sharp)
-    val hPad = if (compact) PopTheme.spacing.sm else PopTheme.spacing.md
-    val vPad = if (compact) 6.dp else 10.dp
+    val hPad = if (compact) 11.dp else PopTheme.spacing.lg
+    val vPad = if (compact) 7.dp else 11.dp
 
     Row(
         modifier = modifier
+            .graphicsLayer {
+                scaleX = scale
+                scaleY = scale
+            }
             .clip(shape)
             .background(backgroundColor, shape)
             .border(PopTheme.radii.borderWidth, borderColor, shape)
@@ -106,15 +132,17 @@ fun PopButton(
                 painter = painterResource(id = iconRes),
                 contentDescription = null,
                 tint = contentColor,
-                modifier = Modifier.size(if (compact) 14.dp else 16.dp)
+                modifier = Modifier.size(if (compact) 15.dp else 16.dp)
             )
-            Spacer(modifier = Modifier.width(PopTheme.spacing.xs))
+            Spacer(modifier = Modifier.width(6.dp))
         }
         Text(
-            text = text.uppercase(),
-            style = PopTheme.typography.buttonLabel.copy(
-                fontSize = if (compact) PopTheme.typography.badge.fontSize else PopTheme.typography.buttonLabel.fontSize
-            ),
+            text = text,
+            style = if (compact) {
+                PopTheme.typography.buttonLabel.copy(fontSize = PopTheme.typography.caption.fontSize)
+            } else {
+                PopTheme.typography.buttonLabel
+            },
             color = contentColor,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis
@@ -134,13 +162,27 @@ fun PopIconButton(
     val colors = PopTheme.colors
     val interactionSource = remember { MutableInteractionSource() }
     val pressed by interactionSource.collectIsPressedAsState()
+    val scale by animateFloatAsState(
+        targetValue = if (pressed) 0.90f else 1f,
+        animationSpec = spring(dampingRatio = 0.72f, stiffness = 640f),
+        label = "pop_icon_btn_scale"
+    )
+    val bg by animateColorAsState(
+        targetValue = if (pressed) colors.surfacePressed else Color.Transparent,
+        animationSpec = tween(durationMillis = PopMotion.microMs),
+        label = "pop_icon_btn_bg"
+    )
     val shape = RoundedCornerShape(PopTheme.radii.sharp)
 
     Box(
         modifier = modifier
             .size(36.dp)
+            .graphicsLayer {
+                scaleX = scale
+                scaleY = scale
+            }
             .clip(shape)
-            .background(if (pressed) colors.surfacePressed else Color.Transparent, shape)
+            .background(bg, shape)
             .then(
                 if (bordered) Modifier.border(PopTheme.radii.borderWidth, colors.borderHairline, shape)
                 else Modifier
@@ -173,18 +215,32 @@ fun PopCard(
     val colors = PopTheme.colors
     val interactionSource = remember { MutableInteractionSource() }
     val pressed by interactionSource.collectIsPressedAsState()
-    val shape = RoundedCornerShape(PopTheme.radii.sharp)
+    val shape = RoundedCornerShape(PopTheme.radii.subtle)
 
-    val bg = when {
+    val scale by animateFloatAsState(
+        targetValue = if (pressed && onClick != null) 0.985f else 1f,
+        animationSpec = spring(dampingRatio = 0.8f, stiffness = 560f),
+        label = "pop_card_scale"
+    )
+    val targetBg = when {
         pressed && onClick != null -> colors.surfacePressed
         accented -> colors.surfaceElevated
         else -> colors.surface
     }
+    val bg by animateColorAsState(
+        targetValue = targetBg,
+        animationSpec = tween(durationMillis = PopMotion.microMs),
+        label = "pop_card_bg"
+    )
     val borderColor = if (accented) colors.borderStrong else colors.borderHairline
 
     Box(
         modifier = modifier
             .fillMaxWidth()
+            .graphicsLayer {
+                scaleX = scale
+                scaleY = scale
+            }
             .then(
                 if (onBoundsChanged != null) {
                     Modifier.onGloballyPositioned { coords ->
@@ -209,11 +265,11 @@ fun PopCard(
     ) {
         if (showBrackets) {
             CornerTicks(
-                color = colors.textMuted,
+                color = colors.textMuted.copy(alpha = 0.7f),
                 modifier = Modifier.matchParentSize()
             )
         }
-        Box(modifier = Modifier.padding(PopTheme.spacing.md)) {
+        Box(modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp)) {
             content()
         }
     }
@@ -226,7 +282,7 @@ private fun CornerTicks(
 ) {
     Canvas(modifier = modifier) {
         val len = 6.dp.toPx()
-        val stroke = 1.2.dp.toPx()
+        val stroke = 1.dp.toPx()
         // Top-left
         drawLine(color, Offset(0f, 0f), Offset(len, 0f), stroke)
         drawLine(color, Offset(0f, 0f), Offset(0f, len), stroke)
@@ -249,21 +305,33 @@ fun PopBadge(
     textColor: Color = PopTheme.colors.badgeText,
     backgroundColor: Color = PopTheme.colors.badgeBackground,
     borderColor: Color = PopTheme.colors.borderHairline,
-    bracketed: Boolean = false
+    @DrawableRes iconRes: Int? = null
 ) {
-    val label = if (bracketed) "[$text]" else text
     val shape = RoundedCornerShape(PopTheme.radii.sharp)
-    Text(
-        text = label.uppercase(),
-        style = PopTheme.typography.badge,
-        color = textColor,
-        maxLines = 1,
-        overflow = TextOverflow.Ellipsis,
+    Row(
         modifier = modifier
             .background(backgroundColor, shape)
             .border(PopTheme.radii.borderWidth, borderColor, shape)
-            .padding(horizontal = 6.dp, vertical = 3.dp)
-    )
+            .padding(horizontal = 7.dp, vertical = 3.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        if (iconRes != null) {
+            Icon(
+                painter = painterResource(id = iconRes),
+                contentDescription = null,
+                tint = textColor,
+                modifier = Modifier.size(11.dp)
+            )
+            Spacer(modifier = Modifier.width(4.dp))
+        }
+        Text(
+            text = text,
+            style = PopTheme.typography.badge,
+            color = textColor,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+    }
 }
 
 @Composable
@@ -279,16 +347,16 @@ fun PopDivider(
     ) {
         if (label != null) {
             Text(
-                text = "── ${label.uppercase()}",
+                text = label,
                 style = PopTheme.typography.sectionHeader,
-                color = colors.textMuted
+                color = colors.textSecondary
             )
             if (count != null) {
-                Spacer(modifier = Modifier.width(PopTheme.spacing.xs))
+                Spacer(modifier = Modifier.width(6.dp))
                 Text(
-                    text = "[${count.toString().padStart(2, '0')}]",
-                    style = PopTheme.typography.sectionHeader,
-                    color = colors.textSecondary
+                    text = count.toString(),
+                    style = PopTheme.typography.timestamp,
+                    color = colors.textMuted
                 )
             }
             Spacer(modifier = Modifier.width(PopTheme.spacing.sm))
@@ -303,7 +371,7 @@ fun PopDivider(
                 start = Offset(0f, 0f),
                 end = Offset(size.width, 0f),
                 strokeWidth = 1.dp.toPx(),
-                pathEffect = PathEffect.dashPathEffect(floatArrayOf(6f, 5f), 0f)
+                pathEffect = PathEffect.dashPathEffect(floatArrayOf(5f, 5f), 0f)
             )
         }
     }
@@ -328,18 +396,18 @@ fun PopTextField(
     Column(modifier = modifier.fillMaxWidth()) {
         if (label != null) {
             Text(
-                text = label.uppercase(),
-                style = PopTheme.typography.sectionHeader,
-                color = if (errorText != null) colors.statusOverdue else colors.textMuted
+                text = label,
+                style = PopTheme.typography.caption,
+                color = if (errorText != null) colors.statusOverdue else colors.textSecondary
             )
-            Spacer(modifier = Modifier.height(PopTheme.spacing.xs))
+            Spacer(modifier = Modifier.height(6.dp))
         }
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .background(colors.surface, shape)
                 .border(PopTheme.radii.borderWidth, borderColor, shape)
-                .padding(horizontal = PopTheme.spacing.md, vertical = 10.dp),
+                .padding(horizontal = PopTheme.spacing.md, vertical = 11.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             if (leadingIcon != null) {
@@ -388,14 +456,18 @@ fun PopTextField(
         if (errorText != null) {
             Spacer(modifier = Modifier.height(PopTheme.spacing.xs))
             Text(
-                text = "[!] $errorText",
-                style = PopTheme.typography.timestamp,
+                text = errorText,
+                style = PopTheme.typography.caption,
                 color = colors.statusOverdue
             )
         }
     }
 }
 
+/**
+ * Primary segmented control with a smooth spring-driven sliding pill indicator
+ * and subtle numeric count badges (no rigid bracket syntax).
+ */
 @Composable
 fun PopSegmentedControl(
     leftLabel: String,
@@ -407,30 +479,51 @@ fun PopSegmentedControl(
     modifier: Modifier = Modifier
 ) {
     val colors = PopTheme.colors
-    val shape = RoundedCornerShape(PopTheme.radii.sharp)
+    val containerShape = RoundedCornerShape(PopTheme.radii.subtle)
+    val indicatorShape = RoundedCornerShape(PopTheme.radii.sharp)
 
-    Row(
+    BoxWithConstraints(
         modifier = modifier
             .fillMaxWidth()
-            .background(colors.surface, shape)
-            .border(PopTheme.radii.borderWidth, colors.borderStrong, shape)
-            .padding(2.dp)
+            .height(42.dp)
+            .background(colors.surface, containerShape)
+            .border(PopTheme.radii.borderWidth, colors.borderStrong, containerShape)
+            .padding(3.dp)
     ) {
-        SegmentTab(
-            label = leftLabel,
-            count = leftCount,
-            selected = selectedIndex == 0,
-            onClick = { onSelect(0) },
-            modifier = Modifier.weight(1f)
+        val segmentWidth = maxWidth / 2
+        val indicatorOffset by animateDpAsState(
+            targetValue = if (selectedIndex == 0) 0.dp else segmentWidth,
+            animationSpec = spring(
+                dampingRatio = 0.82f,
+                stiffness = Spring.StiffnessMediumLow
+            ),
+            label = "segment_slide"
         )
-        Spacer(modifier = Modifier.width(2.dp))
-        SegmentTab(
-            label = rightLabel,
-            count = rightCount,
-            selected = selectedIndex == 1,
-            onClick = { onSelect(1) },
-            modifier = Modifier.weight(1f)
+
+        Box(
+            modifier = Modifier
+                .offset(x = indicatorOffset)
+                .width(segmentWidth)
+                .fillMaxHeight()
+                .background(colors.accent, indicatorShape)
         )
+
+        Row(modifier = Modifier.fillMaxWidth().fillMaxHeight()) {
+            SegmentTab(
+                label = leftLabel,
+                count = leftCount,
+                selected = selectedIndex == 0,
+                onClick = { onSelect(0) },
+                modifier = Modifier.weight(1f).fillMaxHeight()
+            )
+            SegmentTab(
+                label = rightLabel,
+                count = rightCount,
+                selected = selectedIndex == 1,
+                onClick = { onSelect(1) },
+                modifier = Modifier.weight(1f).fillMaxHeight()
+            )
+        }
     }
 }
 
@@ -443,35 +536,140 @@ private fun SegmentTab(
     modifier: Modifier = Modifier
 ) {
     val colors = PopTheme.colors
-    val shape = RoundedCornerShape(PopTheme.radii.sharp)
-    val bg = if (selected) colors.accent else Color.Transparent
-    val fg = if (selected) colors.onAccent else colors.textSecondary
-    val counterColor = if (selected) colors.onAccent.copy(alpha = 0.72f) else colors.textMuted
+    val fg by animateColorAsState(
+        targetValue = if (selected) colors.onAccent else colors.textSecondary,
+        animationSpec = tween(durationMillis = PopMotion.standardMs),
+        label = "segment_fg"
+    )
+    val counterBg by animateColorAsState(
+        targetValue = if (selected) colors.onAccent.copy(alpha = 0.16f) else colors.badgeBackground,
+        animationSpec = tween(durationMillis = PopMotion.standardMs),
+        label = "segment_counter_bg"
+    )
+    val counterFg by animateColorAsState(
+        targetValue = if (selected) colors.onAccent.copy(alpha = 0.9f) else colors.textMuted,
+        animationSpec = tween(durationMillis = PopMotion.standardMs),
+        label = "segment_counter_fg"
+    )
 
     Row(
         modifier = modifier
-            .clip(shape)
-            .background(bg, shape)
             .clickable(
                 interactionSource = remember { MutableInteractionSource() },
                 indication = null,
                 onClick = onClick
             )
-            .padding(vertical = 9.dp, horizontal = PopTheme.spacing.sm),
+            .padding(horizontal = PopTheme.spacing.sm),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.Center
     ) {
         Text(
-            text = label.uppercase(),
+            text = label,
             style = PopTheme.typography.buttonLabel,
             color = fg,
             maxLines = 1
         )
-        Spacer(modifier = Modifier.width(6.dp))
+        if (count > 0) {
+            Spacer(modifier = Modifier.width(6.dp))
+            Text(
+                text = count.toString(),
+                style = PopTheme.typography.badge.copy(fontSize = PopTheme.typography.timestamp.fontSize),
+                color = counterFg,
+                modifier = Modifier
+                    .background(counterBg, RoundedCornerShape(PopTheme.radii.sharp))
+                    .padding(horizontal = 5.dp, vertical = 1.dp)
+            )
+        }
+    }
+}
+
+/**
+ * Compact sliding two-option filter toggle (e.g., Aktif / Arsip).
+ */
+@Composable
+fun PopSlidingToggle(
+    leftLabel: String,
+    rightLabel: String,
+    selectedIndex: Int,
+    onSelect: (Int) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val colors = PopTheme.colors
+    val containerShape = RoundedCornerShape(PopTheme.radii.sharp)
+
+    BoxWithConstraints(
+        modifier = modifier
+            .width(156.dp)
+            .height(32.dp)
+            .background(colors.surface, containerShape)
+            .border(PopTheme.radii.borderWidth, colors.borderHairline, containerShape)
+            .padding(2.dp)
+    ) {
+        val segmentWidth = maxWidth / 2
+        val indicatorOffset by animateDpAsState(
+            targetValue = if (selectedIndex == 0) 0.dp else segmentWidth,
+            animationSpec = spring(
+                dampingRatio = 0.84f,
+                stiffness = Spring.StiffnessMediumLow
+            ),
+            label = "toggle_slide"
+        )
+
+        Box(
+            modifier = Modifier
+                .offset(x = indicatorOffset)
+                .width(segmentWidth)
+                .fillMaxHeight()
+                .background(colors.surfaceElevated, containerShape)
+                .border(PopTheme.radii.borderWidth, colors.borderStrong, containerShape)
+        )
+
+        Row(modifier = Modifier.fillMaxWidth().fillMaxHeight()) {
+            ToggleOption(
+                label = leftLabel,
+                selected = selectedIndex == 0,
+                onClick = { onSelect(0) },
+                modifier = Modifier.weight(1f).fillMaxHeight()
+            )
+            ToggleOption(
+                label = rightLabel,
+                selected = selectedIndex == 1,
+                onClick = { onSelect(1) },
+                modifier = Modifier.weight(1f).fillMaxHeight()
+            )
+        }
+    }
+}
+
+@Composable
+private fun ToggleOption(
+    label: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val colors = PopTheme.colors
+    val fg by animateColorAsState(
+        targetValue = if (selected) colors.textPrimary else colors.textMuted,
+        animationSpec = tween(durationMillis = PopMotion.standardMs),
+        label = "toggle_fg"
+    )
+    Box(
+        modifier = modifier
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                onClick = onClick
+            ),
+        contentAlignment = Alignment.Center
+    ) {
         Text(
-            text = "[${count.toString().padStart(2, '0')}]",
-            style = PopTheme.typography.badge,
-            color = counterColor
+            text = label,
+            style = PopTheme.typography.caption.copy(
+                fontWeight = if (selected) PopTheme.typography.sectionHeader.fontWeight else PopTheme.typography.caption.fontWeight
+            ),
+            color = fg,
+            maxLines = 1
         )
     }
 }

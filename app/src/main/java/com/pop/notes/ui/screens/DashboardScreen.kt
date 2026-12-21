@@ -1,10 +1,14 @@
 package com.pop.notes.ui.screens
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.foundation.background
-import androidx.compose.foundation.border
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
@@ -23,45 +27,48 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import com.pop.notes.BuildConfig
 import com.pop.notes.R
 import com.pop.notes.data.local.NoteWithReminders
 import com.pop.notes.data.local.ReminderWithNote
-import com.pop.notes.data.model.NoteLineParser
 import com.pop.notes.data.model.ReminderStatus
 import com.pop.notes.data.model.RepeatRule
 import com.pop.notes.ui.DashboardTab
 import com.pop.notes.ui.PopUiState
 import com.pop.notes.ui.components.AsciiDisintegrationController
-import com.pop.notes.ui.components.PopAsciiArt
+import com.pop.notes.ui.components.PopAsciiLogo
 import com.pop.notes.ui.components.PopBadge
 import com.pop.notes.ui.components.PopButton
 import com.pop.notes.ui.components.PopButtonVariant
 import com.pop.notes.ui.components.PopCard
+import com.pop.notes.ui.components.PopDenseAsciiArt
 import com.pop.notes.ui.components.PopDivider
 import com.pop.notes.ui.components.PopEmptyState
 import com.pop.notes.ui.components.PopErrorState
 import com.pop.notes.ui.components.PopIconButton
 import com.pop.notes.ui.components.PopLoadingState
 import com.pop.notes.ui.components.PopSegmentedControl
+import com.pop.notes.ui.components.PopSlidingToggle
 import com.pop.notes.ui.components.PopTextField
 import com.pop.notes.ui.theme.PopTheme
 import com.pop.notes.ui.util.PopDateFormatters
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 @Composable
 fun DashboardScreen(
@@ -92,9 +99,21 @@ fun DashboardScreen(
     var showCompletedSection by remember { mutableStateOf(false) }
     var dismissPermissionCard by remember { mutableStateOf(false) }
 
+    val hasNoReminders = state.overdueReminders.isEmpty() &&
+        state.todayReminders.isEmpty() &&
+        state.upcomingReminders.isEmpty() &&
+        state.completedReminders.isEmpty()
+
+    val hasNoVisibleNotes = state.pinnedNotes.isEmpty() && state.unpinnedNotes.isEmpty()
+    val isInArchiveView = state.selectedTab == DashboardTab.NOTES && state.showArchivedNotes
+
+    // Hide the floating primary button in Archive view or whenever an empty state shows its own CTA.
+    val hasInlineEmptyCta = (state.selectedTab == DashboardTab.REMINDERS && hasNoReminders) ||
+        (state.selectedTab == DashboardTab.NOTES && hasNoVisibleNotes && state.searchQuery.isBlank() && !state.showArchivedNotes)
+
     Box(modifier = modifier.fillMaxSize()) {
         Column(modifier = Modifier.fillMaxSize()) {
-            // Editorial Masthead
+            // Clean Editorial Header
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -105,38 +124,33 @@ fun DashboardScreen(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text(
-                                text = "POP",
-                                style = PopTheme.typography.masthead,
-                                color = colors.textPrimary
-                            )
-                            Spacer(modifier = Modifier.width(PopTheme.spacing.sm))
-                            PopBadge(
-                                text = "v${BuildConfig.VERSION_NAME}",
-                                bracketed = true
-                            )
-                        }
-                        Spacer(modifier = Modifier.height(2.dp))
+                        PopAsciiLogo(height = 24.dp)
+                        Spacer(modifier = Modifier.height(4.dp))
                         Text(
-                            text = "${PopDateFormatters.formatMastheadDate()}  //  LOCAL-FIRST",
-                            style = PopTheme.typography.sectionHeader,
+                            text = PopDateFormatters.formatMastheadDate(),
+                            style = PopTheme.typography.greeting,
                             color = colors.textMuted
                         )
                     }
-                    if (state.selectedTab == DashboardTab.NOTES) {
-                        PopIconButton(
-                            iconRes = R.drawable.ic_pop_search,
-                            contentDescription = "Cari catatan",
-                            tint = if (showSearch || state.searchQuery.isNotEmpty()) colors.textPrimary else colors.textMuted,
-                            onClick = {
-                                showSearch = !showSearch
-                                if (!showSearch && state.searchQuery.isNotEmpty()) {
-                                    onSearchQueryChange("")
+                    AnimatedVisibility(
+                        visible = state.selectedTab == DashboardTab.NOTES,
+                        enter = fadeIn(tween(180)) + scaleIn(tween(180), initialScale = 0.85f),
+                        exit = fadeOut(tween(140)) + scaleOut(tween(140), targetScale = 0.85f)
+                    ) {
+                        Row {
+                            PopIconButton(
+                                iconRes = R.drawable.ic_pop_search,
+                                contentDescription = "Cari catatan",
+                                tint = if (showSearch || state.searchQuery.isNotEmpty()) colors.textPrimary else colors.textMuted,
+                                onClick = {
+                                    showSearch = !showSearch
+                                    if (!showSearch && state.searchQuery.isNotEmpty()) {
+                                        onSearchQueryChange("")
+                                    }
                                 }
-                            }
-                        )
-                        Spacer(modifier = Modifier.width(PopTheme.spacing.xs))
+                            )
+                            Spacer(modifier = Modifier.width(PopTheme.spacing.xs))
+                        }
                     }
                     PopIconButton(
                         iconRes = R.drawable.ic_pop_theme,
@@ -147,7 +161,7 @@ fun DashboardScreen(
 
                 Spacer(modifier = Modifier.height(PopTheme.spacing.md))
 
-                // Clean separation: Today/Upcoming Reminders vs Notes
+                // Sliding primary tabs: Pengingat / Catatan
                 PopSegmentedControl(
                     leftLabel = "Pengingat",
                     leftCount = state.activeReminderCount,
@@ -159,48 +173,35 @@ fun DashboardScreen(
                     }
                 )
 
-                // Notes tab search + archive switcher
+                // Notes tab animated search & Aktif/Arsip sliding toggle
                 AnimatedVisibility(
                     visible = state.selectedTab == DashboardTab.NOTES && showSearch,
-                    enter = fadeIn(),
-                    exit = fadeOut()
+                    enter = expandVertically(tween(220)) + fadeIn(tween(200)),
+                    exit = shrinkVertically(tween(180)) + fadeOut(tween(150))
                 ) {
                     Column {
                         Spacer(modifier = Modifier.height(PopTheme.spacing.sm))
                         PopTextField(
                             value = state.searchQuery,
                             onValueChange = onSearchQueryChange,
-                            placeholder = "Cari judul atau isi catatan...",
+                            placeholder = "Cari judul atau isi catatan…",
                             leadingIcon = R.drawable.ic_pop_search
                         )
                     }
                 }
 
-                if (state.selectedTab == DashboardTab.NOTES) {
-                    Spacer(modifier = Modifier.height(PopTheme.spacing.sm))
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(PopTheme.spacing.xs)
-                    ) {
-                        PopBadge(
-                            text = if (!state.showArchivedNotes) "• AKTIF" else "AKTIF",
-                            textColor = if (!state.showArchivedNotes) colors.onAccent else colors.textSecondary,
-                            backgroundColor = if (!state.showArchivedNotes) colors.accent else colors.surface,
-                            borderColor = if (!state.showArchivedNotes) colors.accent else colors.borderHairline,
-                            modifier = Modifier.clickable(
-                                interactionSource = remember { MutableInteractionSource() },
-                                indication = null
-                            ) { onToggleArchivedView(false) }
-                        )
-                        PopBadge(
-                            text = if (state.showArchivedNotes) "• ARSIP" else "ARSIP",
-                            textColor = if (state.showArchivedNotes) colors.onAccent else colors.textSecondary,
-                            backgroundColor = if (state.showArchivedNotes) colors.accent else colors.surface,
-                            borderColor = if (state.showArchivedNotes) colors.accent else colors.borderHairline,
-                            modifier = Modifier.clickable(
-                                interactionSource = remember { MutableInteractionSource() },
-                                indication = null
-                            ) { onToggleArchivedView(true) }
+                AnimatedVisibility(
+                    visible = state.selectedTab == DashboardTab.NOTES,
+                    enter = expandVertically(tween(220)) + fadeIn(tween(200)),
+                    exit = shrinkVertically(tween(180)) + fadeOut(tween(150))
+                ) {
+                    Column {
+                        Spacer(modifier = Modifier.height(10.dp))
+                        PopSlidingToggle(
+                            leftLabel = "Aktif",
+                            rightLabel = "Arsip",
+                            selectedIndex = if (state.showArchivedNotes) 1 else 0,
+                            onSelect = { idx -> onToggleArchivedView(idx == 1) }
                         )
                     }
                 }
@@ -223,9 +224,10 @@ fun DashboardScreen(
                         contentPadding = PaddingValues(
                             start = PopTheme.spacing.lg,
                             end = PopTheme.spacing.lg,
+                            top = PopTheme.spacing.xs,
                             bottom = 96.dp
                         ),
-                        verticalArrangement = Arrangement.spacedBy(PopTheme.spacing.sm)
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         // Notification & Exact Alarm Permission Banner
                         if (!dismissPermissionCard && (!notificationsGranted || !exactAlarmsAllowed)) {
@@ -240,17 +242,12 @@ fun DashboardScreen(
                             }
                         }
 
-                        val hasNoReminders = state.overdueReminders.isEmpty() &&
-                            state.todayReminders.isEmpty() &&
-                            state.upcomingReminders.isEmpty() &&
-                            state.completedReminders.isEmpty()
-
                         if (hasNoReminders) {
                             item(key = "empty_reminders") {
                                 PopEmptyState(
-                                    asciiArt = PopAsciiArt.EMPTY_REMINDERS,
-                                    title = "Belum ada pengingat terjadwal",
-                                    subtitle = "Ubah catatan atau baris tertentu menjadi alarm lokal Android yang tetap aktif walau aplikasi ditutup.",
+                                    asciiLines = PopDenseAsciiArt.EMPTY_REMINDERS,
+                                    title = "Belum ada pengingat",
+                                    subtitle = "Tulis pengingat singkat agar tidak terlewat. Alarm tetap berbunyi tepat waktu.",
                                     actionLabel = "Buat Pengingat",
                                     onAction = { onOpenReminderEditor(ReminderDraftTarget()) }
                                 )
@@ -294,9 +291,9 @@ fun DashboardScreen(
                             if (state.todayReminders.isNotEmpty()) {
                                 item(key = "hdr_today") {
                                     PopDivider(
-                                        label = "Hari Ini",
+                                        label = "Hari ini",
                                         count = state.todayReminders.size,
-                                        modifier = Modifier.padding(top = PopTheme.spacing.sm)
+                                        modifier = Modifier.padding(top = PopTheme.spacing.xs)
                                     )
                                 }
                                 items(state.todayReminders, key = { "r_td_${it.reminder.id}" }) { item ->
@@ -331,7 +328,7 @@ fun DashboardScreen(
                                     PopDivider(
                                         label = "Mendatang",
                                         count = state.upcomingReminders.size,
-                                        modifier = Modifier.padding(top = PopTheme.spacing.sm)
+                                        modifier = Modifier.padding(top = PopTheme.spacing.xs)
                                     )
                                 }
                                 items(state.upcomingReminders, key = { "r_up_${it.reminder.id}" }) { item ->
@@ -366,7 +363,7 @@ fun DashboardScreen(
                                     Row(
                                         modifier = Modifier
                                             .fillMaxWidth()
-                                            .padding(top = PopTheme.spacing.md)
+                                            .padding(top = PopTheme.spacing.sm)
                                             .clickable(
                                                 interactionSource = remember { MutableInteractionSource() },
                                                 indication = null
@@ -374,7 +371,7 @@ fun DashboardScreen(
                                         verticalAlignment = Alignment.CenterVertically
                                     ) {
                                         PopDivider(
-                                            label = if (showCompletedSection) "Selesai (Tutup)" else "Selesai (Tampil)",
+                                            label = if (showCompletedSection) "Selesai · Sembunyikan" else "Selesai · Tampilkan",
                                             count = state.completedReminders.size
                                         )
                                     }
@@ -417,31 +414,31 @@ fun DashboardScreen(
                         contentPadding = PaddingValues(
                             start = PopTheme.spacing.lg,
                             end = PopTheme.spacing.lg,
+                            top = PopTheme.spacing.xs,
                             bottom = 96.dp
                         ),
-                        verticalArrangement = Arrangement.spacedBy(PopTheme.spacing.sm)
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        val isEmpty = state.pinnedNotes.isEmpty() && state.unpinnedNotes.isEmpty()
-                        if (isEmpty) {
+                        if (hasNoVisibleNotes) {
                             item(key = "empty_notes") {
                                 if (state.searchQuery.isNotBlank()) {
                                     PopEmptyState(
-                                        asciiArt = PopAsciiArt.EMPTY_SEARCH,
-                                        title = "Catatan tidak ditemukan",
-                                        subtitle = "Tidak ada kecocokan untuk “${state.searchQuery}”."
+                                        asciiLines = PopDenseAsciiArt.EMPTY_SEARCH,
+                                        title = "Belum ditemukan",
+                                        subtitle = "Tidak ada catatan yang cocok dengan “${state.searchQuery}”."
                                     )
                                 } else if (state.showArchivedNotes) {
                                     PopEmptyState(
-                                        asciiArt = PopAsciiArt.EMPTY_NOTES,
+                                        asciiLines = PopDenseAsciiArt.EMPTY_ARCHIVE,
                                         title = "Arsip masih kosong",
-                                        subtitle = "Catatan yang sudah Anda arsipkan akan tersimpan rapi di sini."
+                                        subtitle = "Catatan yang Anda arsipkan akan tersimpan rapi di sini."
                                     )
                                 } else {
                                     PopEmptyState(
-                                        asciiArt = PopAsciiArt.EMPTY_NOTES,
-                                        title = "Mulai menulis catatan pertama",
-                                        subtitle = "Simpan ide cepat secara offline, lalu tandai baris mana saja menjadi pengingat.",
-                                        actionLabel = "Catatan Baru",
+                                        asciiLines = PopDenseAsciiArt.EMPTY_NOTES,
+                                        title = "Belum ada catatan",
+                                        subtitle = "Catat ide singkat Anda di sini. Baris apa pun bisa dijadikan pengingat kapan saja.",
+                                        actionLabel = "Tulis Catatan",
                                         onAction = onCreateNote
                                     )
                                 }
@@ -465,7 +462,7 @@ fun DashboardScreen(
                             if (state.unpinnedNotes.isNotEmpty()) {
                                 item(key = "hdr_notes") {
                                     PopDivider(
-                                        label = if (state.showArchivedNotes) "Arsip" else "Semua Catatan",
+                                        label = if (state.showArchivedNotes) "Arsip" else "Catatan",
                                         count = state.unpinnedNotes.size,
                                         modifier = Modifier.padding(top = PopTheme.spacing.xs)
                                     )
@@ -487,21 +484,28 @@ fun DashboardScreen(
             }
         }
 
-        // Primary Editorial Bottom Action Button
-        PopButton(
-            text = if (state.selectedTab == DashboardTab.NOTES) "+ Catatan Baru" else "+ Pengingat",
-            variant = PopButtonVariant.Primary,
-            onClick = {
-                if (state.selectedTab == DashboardTab.NOTES) {
-                    onCreateNote()
-                } else {
-                    onOpenReminderEditor(ReminderDraftTarget())
-                }
-            },
+        // Primary Floating Action Button (hidden in Archive view or when empty state displays its own CTA)
+        AnimatedVisibility(
+            visible = !hasInlineEmptyCta && !isInArchiveView && !state.isLoading && state.errorMessage == null,
+            enter = fadeIn(tween(200)) + scaleIn(tween(200), initialScale = 0.9f),
+            exit = fadeOut(tween(150)) + scaleOut(tween(150), targetScale = 0.9f),
             modifier = Modifier
                 .align(Alignment.BottomEnd)
                 .padding(end = PopTheme.spacing.lg, bottom = PopTheme.spacing.lg)
-        )
+        ) {
+            PopButton(
+                text = if (state.selectedTab == DashboardTab.NOTES) "Catatan Baru" else "Pengingat Baru",
+                iconRes = R.drawable.ic_pop_add,
+                variant = PopButtonVariant.Primary,
+                onClick = {
+                    if (state.selectedTab == DashboardTab.NOTES) {
+                        onCreateNote()
+                    } else {
+                        onOpenReminderEditor(ReminderDraftTarget())
+                    }
+                }
+            )
+        }
     }
 }
 
@@ -518,14 +522,14 @@ private fun PermissionNoticeCard(
         Column(verticalArrangement = Arrangement.spacedBy(PopTheme.spacing.sm)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Icon(
-                    painter = painterResource(id = R.drawable.ic_pop_warning),
+                    painter = painterResource(id = R.drawable.ic_pop_bell),
                     contentDescription = null,
                     tint = colors.statusSnoozed,
                     modifier = Modifier.size(16.dp)
                 )
-                Spacer(modifier = Modifier.width(PopTheme.spacing.xs))
+                Spacer(modifier = Modifier.width(6.dp))
                 Text(
-                    text = "IZIN ALARM BACKGROUND",
+                    text = "Aktifkan Pengingat",
                     style = PopTheme.typography.sectionHeader,
                     color = colors.statusSnoozed,
                     modifier = Modifier.weight(1f)
@@ -545,8 +549,8 @@ private fun PermissionNoticeCard(
             }
             Text(
                 text = when {
-                    !notificationsGranted -> "Aktifkan izin notifikasi agar pengingat POP tetap muncul saat aplikasi ditutup."
-                    else -> "Aktifkan izin Alarm Akurat (Exact Alarm) agar jadwal pengingat tidak terlambat di mode hemat daya."
+                    !notificationsGranted -> "Izinkan notifikasi agar pengingat POP tetap muncul tepat waktu."
+                    else -> "Izinkan pengingat tepat waktu agar alarm tidak tertunda saat layar mati."
                 },
                 style = PopTheme.typography.caption,
                 color = colors.textSecondary
@@ -561,7 +565,7 @@ private fun PermissionNoticeCard(
                     )
                 } else if (!exactAlarmsAllowed) {
                     PopButton(
-                        text = "Atur Alarm Akurat",
+                        text = "Atur Sekarang",
                         variant = PopButtonVariant.Primary,
                         compact = true,
                         onClick = onOpenExactAlarmSettings
@@ -589,23 +593,42 @@ private fun ReminderRowCard(
     val status = ReminderStatus.fromName(reminder.status)
     val repeatRule = RepeatRule.fromName(reminder.repeatRule)
     val isDone = status == ReminderStatus.DONE
+    val scope = rememberCoroutineScope()
     var cardBounds by remember { mutableStateOf<Rect?>(null) }
+    var isDisintegrating by remember { mutableStateOf(false) }
+
+    val cardAlpha by animateFloatAsState(
+        targetValue = if (isDisintegrating) 0f else 1f,
+        animationSpec = tween(durationMillis = 180),
+        label = "reminder_melt_alpha"
+    )
+    val cardScale by animateFloatAsState(
+        targetValue = if (isDisintegrating) 0.96f else 1f,
+        animationSpec = tween(durationMillis = 180),
+        label = "reminder_melt_scale"
+    )
 
     PopCard(
         accented = isOverdue && !isDone,
         showBrackets = isOverdue && !isDone,
-        onClick = onEdit,
-        onBoundsChanged = { cardBounds = it }
+        onClick = { if (!isDisintegrating) onEdit() },
+        onBoundsChanged = { cardBounds = it },
+        modifier = Modifier.graphicsLayer {
+            alpha = cardAlpha
+            scaleX = cardScale
+            scaleY = cardScale
+        }
     ) {
-        Column(verticalArrangement = Arrangement.spacedBy(PopTheme.spacing.xs)) {
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             // Top Metadata Row
             FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(PopTheme.spacing.xs),
-                verticalArrangement = Arrangement.spacedBy(PopTheme.spacing.xs),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
                 itemVerticalAlignment = Alignment.CenterVertically
             ) {
                 PopBadge(
                     text = PopDateFormatters.formatRelativeDateTime(reminder.triggerAtMillis),
+                    iconRes = R.drawable.ic_pop_bell,
                     textColor = when {
                         isDone -> colors.statusDone
                         isOverdue -> colors.statusOverdue
@@ -621,23 +644,23 @@ private fun ReminderRowCard(
                 )
                 if (isOverdue && !isDone) {
                     PopBadge(
-                        text = "TERLEWAT",
+                        text = "Terlewat",
                         textColor = colors.statusOverdue,
                         borderColor = colors.statusOverdue.copy(alpha = 0.7f)
                     )
                 }
                 if (status == ReminderStatus.SNOOZED) {
                     PopBadge(
-                        text = "DITUNDA",
+                        text = "Ditunda",
                         textColor = colors.statusSnoozed,
                         borderColor = colors.statusSnoozed.copy(alpha = 0.6f)
                     )
                 }
                 if (repeatRule != RepeatRule.NONE) {
-                    PopBadge(text = repeatRule.shortBadge)
-                }
-                if (reminder.lineIndex != null) {
-                    PopBadge(text = NoteLineParser.formatLineBadge(reminder.lineIndex))
+                    PopBadge(
+                        text = repeatRule.shortBadge,
+                        iconRes = R.drawable.ic_pop_repeat
+                    )
                 }
             }
 
@@ -652,38 +675,43 @@ private fun ReminderRowCard(
                 overflow = TextOverflow.Ellipsis
             )
 
-            // Linked Note Jump Chip
+            // Linked Note Jump Chip (uses subtle ASCII indicator instead of technical L01 code)
             Row(
                 modifier = Modifier
                     .clickable(
                         interactionSource = remember { MutableInteractionSource() },
-                        indication = null,
-                        onClick = onOpenNote
-                    )
-                    .padding(vertical = 2.dp),
+                        indication = null
+                    ) { if (!isDisintegrating) onOpenNote() }
+                    .padding(vertical = 1.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Icon(
-                    painter = painterResource(id = R.drawable.ic_pop_line_link),
-                    contentDescription = null,
-                    tint = colors.textMuted,
-                    modifier = Modifier.size(13.dp)
+                Text(
+                    text = if (reminder.lineIndex != null) "◈" else "·",
+                    style = PopTheme.typography.codeLine,
+                    color = colors.textMuted
                 )
-                Spacer(modifier = Modifier.width(4.dp))
+                Spacer(modifier = Modifier.width(6.dp))
                 Text(
                     text = item.note.title.ifBlank { "Catatan tanpa judul" },
-                    style = PopTheme.typography.timestamp,
+                    style = PopTheme.typography.caption,
                     color = colors.textSecondary,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
+                if (reminder.lineIndex != null) {
+                    Text(
+                        text = " · Baris",
+                        style = PopTheme.typography.caption,
+                        color = colors.textMuted
+                    )
+                }
             }
 
-            // Actions Row
+            // Balanced Quick Actions Row
             Spacer(modifier = Modifier.height(2.dp))
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(PopTheme.spacing.xs),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 if (!isDone) {
@@ -693,26 +721,35 @@ private fun ReminderRowCard(
                         variant = PopButtonVariant.Secondary,
                         compact = true,
                         onClick = {
-                            disintegrationController.triggerBurst(cardBounds)
-                            onComplete()
-                        }
+                            if (!isDisintegrating) {
+                                isDisintegrating = true
+                                disintegrationController.triggerBurst(cardBounds)
+                                scope.launch {
+                                    delay(220L)
+                                    onComplete()
+                                }
+                            }
+                        },
+                        modifier = Modifier.weight(1.35f)
                     )
                     PopButton(
                         text = "+15m",
                         iconRes = R.drawable.ic_pop_snooze,
                         variant = PopButtonVariant.Ghost,
                         compact = true,
-                        onClick = { onSnooze(15) }
+                        onClick = { if (!isDisintegrating) onSnooze(15) },
+                        modifier = Modifier.weight(1f)
                     )
                     PopButton(
                         text = "+1j",
                         variant = PopButtonVariant.Ghost,
                         compact = true,
-                        onClick = { onSnooze(60) }
+                        onClick = { if (!isDisintegrating) onSnooze(60) },
+                        modifier = Modifier.weight(0.75f)
                     )
                 } else {
                     PopButton(
-                        text = "Aktifkan",
+                        text = "Aktifkan kembali",
                         variant = PopButtonVariant.Ghost,
                         compact = true,
                         onClick = onReopen
@@ -735,20 +772,38 @@ private fun NoteRowCard(
 ) {
     val colors = PopTheme.colors
     val note = item.note
+    val scope = rememberCoroutineScope()
     val activeReminders = remember(item.reminders) {
         item.reminders
             .filter { ReminderStatus.fromName(it.status).isActive() }
             .sortedBy { it.triggerAtMillis }
     }
     var cardBounds by remember { mutableStateOf<Rect?>(null) }
+    var isDisintegrating by remember { mutableStateOf(false) }
+
+    val cardAlpha by animateFloatAsState(
+        targetValue = if (isDisintegrating) 0f else 1f,
+        animationSpec = tween(durationMillis = 180),
+        label = "note_melt_alpha"
+    )
+    val cardScale by animateFloatAsState(
+        targetValue = if (isDisintegrating) 0.96f else 1f,
+        animationSpec = tween(durationMillis = 180),
+        label = "note_melt_scale"
+    )
 
     PopCard(
         accented = note.isPinned,
         showBrackets = note.isPinned,
-        onClick = onClick,
-        onBoundsChanged = { cardBounds = it }
+        onClick = { if (!isDisintegrating) onClick() },
+        onBoundsChanged = { cardBounds = it },
+        modifier = Modifier.graphicsLayer {
+            alpha = cardAlpha
+            scaleX = cardScale
+            scaleY = cardScale
+        }
     ) {
-        Column(verticalArrangement = Arrangement.spacedBy(PopTheme.spacing.xs)) {
+        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically
@@ -762,8 +817,13 @@ private fun NoteRowCard(
                     modifier = Modifier.weight(1f)
                 )
                 if (note.isPinned) {
-                    Spacer(modifier = Modifier.width(PopTheme.spacing.xs))
-                    PopBadge(text = "PIN", bracketed = true)
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Icon(
+                        painter = painterResource(id = R.drawable.ic_pop_pin),
+                        contentDescription = "Disematkan",
+                        tint = colors.textSecondary,
+                        modifier = Modifier.size(14.dp)
+                    )
                 }
             }
 
@@ -779,17 +839,19 @@ private fun NoteRowCard(
 
             if (activeReminders.isNotEmpty()) {
                 FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(PopTheme.spacing.xs),
-                    verticalArrangement = Arrangement.spacedBy(PopTheme.spacing.xs)
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                    modifier = Modifier.padding(top = 2.dp)
                 ) {
                     val next = activeReminders.first()
                     PopBadge(
-                        text = "ALARM ${PopDateFormatters.formatRelativeDateTime(next.triggerAtMillis)}",
+                        text = PopDateFormatters.formatRelativeDateTime(next.triggerAtMillis),
+                        iconRes = R.drawable.ic_pop_bell,
                         textColor = colors.textPrimary,
                         borderColor = colors.borderStrong
                     )
                     if (activeReminders.size > 1) {
-                        PopBadge(text = "+${activeReminders.size - 1} LAINNYA")
+                        PopBadge(text = "+${activeReminders.size - 1} lainnya")
                     }
                 }
             }
@@ -810,7 +872,7 @@ private fun NoteRowCard(
                         contentDescription = if (note.isPinned) "Lepas semat" else "Sematkan",
                         tint = if (note.isPinned) colors.textPrimary else colors.textMuted,
                         bordered = false,
-                        onClick = onTogglePin
+                        onClick = { if (!isDisintegrating) onTogglePin() }
                     )
                 }
                 PopIconButton(
@@ -819,8 +881,14 @@ private fun NoteRowCard(
                     tint = colors.textMuted,
                     bordered = false,
                     onClick = {
-                        disintegrationController.triggerBurst(cardBounds)
-                        onToggleArchive()
+                        if (!isDisintegrating) {
+                            isDisintegrating = true
+                            disintegrationController.triggerBurst(cardBounds)
+                            scope.launch {
+                                delay(220L)
+                                onToggleArchive()
+                            }
+                        }
                     }
                 )
                 PopIconButton(
@@ -829,8 +897,14 @@ private fun NoteRowCard(
                     tint = colors.textMuted,
                     bordered = false,
                     onClick = {
-                        disintegrationController.triggerBurst(cardBounds, count = 60)
-                        onDelete()
+                        if (!isDisintegrating) {
+                            isDisintegrating = true
+                            disintegrationController.triggerBurst(cardBounds, count = 56)
+                            scope.launch {
+                                delay(220L)
+                                onDelete()
+                            }
+                        }
                     }
                 )
             }

@@ -34,37 +34,9 @@ import androidx.compose.ui.unit.sp
 import com.pop.notes.R
 import com.pop.notes.ui.theme.PopTheme
 
-object PopAsciiArt {
-    val EMPTY_NOTES = """
-        +-------==##==-------+
-        |  ::  ARSIP  ::     |
-        |====================|
-        |  .  [ kosong ]  .  |
-        |  .. ---------- ..  |
-        |  :  tulis ide   :  |
-        +--------------------+
-    """.trimIndent()
-
-    val EMPTY_REMINDERS = """
-        +....................+
-        :    .--==##==--.    :
-        :   (   12 : 00  )   :
-        :    '--..::..--'    :
-        :   tidak ada alarm  :
-        +....................+
-    """.trimIndent()
-
-    val EMPTY_SEARCH = """
-        +....................+
-        :   ( o ) --- //     :
-        :    0 hasil temu    :
-        +....................+
-    """.trimIndent()
-}
-
 @Composable
 fun PopLoadingState(
-    message: String = "MEMUAT DATA LOKAL...",
+    message: String = "Memuat catatan…",
     modifier: Modifier = Modifier
 ) {
     val colors = PopTheme.colors
@@ -76,16 +48,16 @@ fun PopLoadingState(
     ) {
         Column(
             modifier = Modifier
-                .widthIn(max = 280.dp)
+                .widthIn(max = 260.dp)
                 .dottedEditorialFrame(colors.borderStrong)
-                .padding(PopTheme.spacing.xl),
+                .padding(horizontal = PopTheme.spacing.xl, vertical = PopTheme.spacing.lg),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
             PopAsciiSpinner(color = colors.textPrimary)
-            Spacer(modifier = Modifier.height(PopTheme.spacing.sm))
+            Spacer(modifier = Modifier.height(PopTheme.spacing.md))
             Text(
-                text = message.uppercase(),
-                style = PopTheme.typography.sectionHeader,
+                text = message,
+                style = PopTheme.typography.bodyMedium,
                 color = colors.textSecondary,
                 textAlign = TextAlign.Center
             )
@@ -95,7 +67,7 @@ fun PopLoadingState(
 
 @Composable
 fun PopEmptyState(
-    asciiArt: String,
+    asciiLines: List<String>,
     title: String,
     subtitle: String,
     modifier: Modifier = Modifier,
@@ -103,39 +75,34 @@ fun PopEmptyState(
     onAction: (() -> Unit)? = null
 ) {
     val colors = PopTheme.colors
+    val shape = RoundedCornerShape(PopTheme.radii.subtle)
     Box(
         modifier = modifier
             .fillMaxWidth()
-            .padding(vertical = PopTheme.spacing.xl, horizontal = PopTheme.spacing.sm),
+            .padding(vertical = PopTheme.spacing.xl, horizontal = PopTheme.spacing.xs),
         contentAlignment = Alignment.Center
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .widthIn(max = 320.dp)
-                .background(colors.surface.copy(alpha = 0.72f))
+                .background(colors.surface.copy(alpha = 0.78f), shape)
                 .dottedEditorialFrame(colors.borderStrong)
                 .padding(horizontal = PopTheme.spacing.lg, vertical = PopTheme.spacing.xl),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            Text(
-                text = asciiArt,
-                style = PopTheme.typography.codeLine.copy(
-                    fontSize = 11.sp,
-                    lineHeight = 14.sp,
-                    letterSpacing = 0.2.sp
-                ),
-                color = colors.textSecondary,
-                textAlign = TextAlign.Start
+            DenseAsciiArt(
+                lines = asciiLines,
+                fontSize = 9.5.sp
             )
-            Spacer(modifier = Modifier.height(PopTheme.spacing.lg))
+            Spacer(modifier = Modifier.height(PopTheme.spacing.xl))
             Text(
                 text = title,
                 style = PopTheme.typography.noteTitle,
                 color = colors.textPrimary,
                 textAlign = TextAlign.Center
             )
-            Spacer(modifier = Modifier.height(PopTheme.spacing.xs))
+            Spacer(modifier = Modifier.height(6.dp))
             Text(
                 text = subtitle,
                 style = PopTheme.typography.bodyMedium,
@@ -163,6 +130,7 @@ fun PopErrorState(
     shakeTrigger: Int = 1
 ) {
     val colors = PopTheme.colors
+    val shape = RoundedCornerShape(PopTheme.radii.subtle)
     Box(
         modifier = modifier
             .fillMaxWidth()
@@ -173,8 +141,8 @@ fun PopErrorState(
             modifier = Modifier
                 .fillMaxWidth()
                 .popErrorShake(shakeTrigger)
-                .background(colors.surface)
-                .border(PopTheme.radii.borderWidth, colors.statusOverdue)
+                .background(colors.surface, shape)
+                .border(PopTheme.radii.borderWidth, colors.statusOverdue, shape)
                 .padding(PopTheme.spacing.lg),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(PopTheme.spacing.sm)
@@ -186,8 +154,8 @@ fun PopErrorState(
                 modifier = Modifier.size(22.dp)
             )
             Text(
-                text = "TERJADI GANGGUAN",
-                style = PopTheme.typography.sectionHeader,
+                text = "Ada sedikit kendala",
+                style = PopTheme.typography.noteTitle,
                 color = colors.statusOverdue
             )
             Text(
@@ -198,7 +166,7 @@ fun PopErrorState(
             )
             Spacer(modifier = Modifier.height(PopTheme.spacing.xs))
             PopButton(
-                text = "COBA LAGI",
+                text = "Coba Lagi",
                 variant = PopButtonVariant.Destructive,
                 onClick = onRetry
             )
@@ -214,9 +182,9 @@ fun PopFeedbackBanner(
     modifier: Modifier = Modifier
 ) {
     val colors = PopTheme.colors
-    val shape = RoundedCornerShape(PopTheme.radii.sharp)
+    val shape = RoundedCornerShape(PopTheme.radii.subtle)
     val accent = if (isError) colors.statusOverdue else colors.statusDone
-    val prefix = if (isError) "[!]" else "[✓]"
+    val prefix = if (isError) "!" else "✓"
 
     Row(
         modifier = modifier
@@ -228,7 +196,7 @@ fun PopFeedbackBanner(
                 indication = null,
                 onClick = onDismiss
             )
-            .padding(horizontal = PopTheme.spacing.md, vertical = PopTheme.spacing.sm),
+            .padding(horizontal = 14.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Text(
@@ -236,10 +204,10 @@ fun PopFeedbackBanner(
             style = PopTheme.typography.codeLine,
             color = accent
         )
-        Spacer(modifier = Modifier.width(PopTheme.spacing.sm))
+        Spacer(modifier = Modifier.width(10.dp))
         Text(
-            text = message.uppercase(),
-            style = PopTheme.typography.timestamp,
+            text = message,
+            style = PopTheme.typography.caption,
             color = colors.textPrimary,
             modifier = Modifier.weight(1f)
         )
@@ -256,7 +224,7 @@ private fun Modifier.dottedEditorialFrame(color: Color): Modifier = this.drawBeh
     val strokeWidth = 1.dp.toPx()
     drawRoundRect(
         color = color,
-        cornerRadius = CornerRadius(2.dp.toPx(), 2.dp.toPx()),
+        cornerRadius = CornerRadius(6.dp.toPx(), 6.dp.toPx()),
         style = Stroke(
             width = strokeWidth,
             pathEffect = PathEffect.dashPathEffect(floatArrayOf(5f, 7f), 0f)

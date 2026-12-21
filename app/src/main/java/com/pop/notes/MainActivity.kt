@@ -30,6 +30,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -58,6 +59,7 @@ import com.pop.notes.ui.screens.ReminderEditorDialog
 import com.pop.notes.ui.theme.PopTheme
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.launch
 
 data class DeepLinkRequest(
     val noteId: Long,
@@ -135,6 +137,7 @@ private fun PopAppRoot(
     val navController = rememberNavController()
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val disintegrationController = rememberAsciiDisintegrationController()
+    val scope = rememberCoroutineScope()
 
     var showSplash by remember { mutableStateOf(true) }
     var reminderDraft by remember { mutableStateOf<ReminderDraftTarget?>(null) }
@@ -311,9 +314,13 @@ private fun PopAppRoot(
                             onSaved = { reminderDraft = null }
                         )
                     },
-                    onDelete = { id ->
-                        viewModel.deleteReminder(id)
+                    onDelete = { id, dialogBounds ->
+                        disintegrationController.triggerBurst(dialogBounds, count = 56)
                         reminderDraft = null
+                        scope.launch {
+                            delay(180L)
+                            viewModel.deleteReminder(id)
+                        }
                     }
                 )
             }

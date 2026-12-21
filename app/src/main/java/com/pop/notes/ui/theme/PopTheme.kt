@@ -1,5 +1,8 @@
 package com.pop.notes.ui.theme
 
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.MaterialTheme
@@ -10,7 +13,9 @@ import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.ReadOnlyComposable
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.ui.graphics.Color
 
 val LocalPopColors = staticCompositionLocalOf<PopColorPalette> { PopDarkPalette }
 val LocalPopTypography = staticCompositionLocalOf<PopTypography> { PopTypography() }
@@ -40,11 +45,60 @@ object PopTheme {
 }
 
 @Composable
+private fun rememberAnimatedPopColors(target: PopColorPalette): PopColorPalette {
+    val spec = tween<Color>(
+        durationMillis = PopMotion.themeTransitionMs,
+        easing = FastOutSlowInEasing
+    )
+    val background by animateColorAsState(target.background, spec, label = "pop_bg")
+    val surface by animateColorAsState(target.surface, spec, label = "pop_surface")
+    val surfaceElevated by animateColorAsState(target.surfaceElevated, spec, label = "pop_surface_elevated")
+    val surfacePressed by animateColorAsState(target.surfacePressed, spec, label = "pop_surface_pressed")
+    val borderHairline by animateColorAsState(target.borderHairline, spec, label = "pop_border_hairline")
+    val borderStrong by animateColorAsState(target.borderStrong, spec, label = "pop_border_strong")
+    val textPrimary by animateColorAsState(target.textPrimary, spec, label = "pop_text_primary")
+    val textSecondary by animateColorAsState(target.textSecondary, spec, label = "pop_text_secondary")
+    val textMuted by animateColorAsState(target.textMuted, spec, label = "pop_text_muted")
+    val accent by animateColorAsState(target.accent, spec, label = "pop_accent")
+    val onAccent by animateColorAsState(target.onAccent, spec, label = "pop_on_accent")
+    val dotGrid by animateColorAsState(target.dotGrid, spec, label = "pop_dot_grid")
+    val badgeBackground by animateColorAsState(target.badgeBackground, spec, label = "pop_badge_bg")
+    val badgeText by animateColorAsState(target.badgeText, spec, label = "pop_badge_text")
+    val statusOverdue by animateColorAsState(target.statusOverdue, spec, label = "pop_status_overdue")
+    val statusDone by animateColorAsState(target.statusDone, spec, label = "pop_status_done")
+    val statusSnoozed by animateColorAsState(target.statusSnoozed, spec, label = "pop_status_snoozed")
+    val scrim by animateColorAsState(target.scrim, spec, label = "pop_scrim")
+
+    return PopColorPalette(
+        isDark = target.isDark,
+        background = background,
+        surface = surface,
+        surfaceElevated = surfaceElevated,
+        surfacePressed = surfacePressed,
+        borderHairline = borderHairline,
+        borderStrong = borderStrong,
+        textPrimary = textPrimary,
+        textSecondary = textSecondary,
+        textMuted = textMuted,
+        accent = accent,
+        onAccent = onAccent,
+        dotGrid = dotGrid,
+        badgeBackground = badgeBackground,
+        badgeText = badgeText,
+        statusOverdue = statusOverdue,
+        statusDone = statusDone,
+        statusSnoozed = statusSnoozed,
+        scrim = scrim
+    )
+}
+
+@Composable
 fun PopTheme(
     darkTheme: Boolean = true,
     content: @Composable () -> Unit
 ) {
-    val popColors = if (darkTheme) PopDarkPalette else PopLightPalette
+    val targetPalette = if (darkTheme) PopDarkPalette else PopLightPalette
+    val popColors = rememberAnimatedPopColors(targetPalette)
     val popTypography = PopTypography()
     val popSpacing = PopSpacing()
     val popRadii = PopRadii()
@@ -111,9 +165,9 @@ fun PopTheme(
     val materialShapes = Shapes(
         extraSmall = RoundedCornerShape(popRadii.none),
         small = RoundedCornerShape(popRadii.sharp),
-        medium = RoundedCornerShape(popRadii.sharp),
-        large = RoundedCornerShape(popRadii.subtle),
-        extraLarge = RoundedCornerShape(popRadii.subtle)
+        medium = RoundedCornerShape(popRadii.subtle),
+        large = RoundedCornerShape(popRadii.pill),
+        extraLarge = RoundedCornerShape(popRadii.pill)
     )
 
     CompositionLocalProvider(

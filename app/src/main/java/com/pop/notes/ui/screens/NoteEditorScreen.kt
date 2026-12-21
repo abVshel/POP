@@ -1,8 +1,12 @@
 package com.pop.notes.ui.screens
 
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
@@ -51,6 +55,7 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.TextFieldValue
@@ -59,6 +64,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.pop.notes.R
+import com.pop.notes.data.backup.PopBackupSerializer
 import com.pop.notes.data.local.ReminderEntity
 import com.pop.notes.data.model.NoteLineParser
 import com.pop.notes.data.model.ParsedNoteLine
@@ -67,29 +73,42 @@ import com.pop.notes.data.model.ReminderStatus
 import com.pop.notes.data.model.RepeatRule
 import com.pop.notes.ui.PopViewModel
 import com.pop.notes.ui.components.AsciiDisintegrationController
+import com.pop.notes.ui.components.AsciiScrambleRevealText
 import com.pop.notes.ui.components.PopBadge
 import com.pop.notes.ui.components.PopButton
 import com.pop.notes.ui.components.PopButtonVariant
 import com.pop.notes.ui.components.PopCard
 import com.pop.notes.ui.components.PopDivider
 import com.pop.notes.ui.components.PopIconButton
+import com.pop.notes.ui.components.rememberAsciiCheckboxGlyph
 import com.pop.notes.ui.theme.PopMotion
 import com.pop.notes.ui.theme.PopTheme
 import com.pop.notes.ui.util.PopDateFormatters
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+data class SharedNoteDraft(
+    val title: String,
+    val content: String,
+    val token: Long = System.nanoTime()
+)
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun NoteEditorScreen(
     initialNoteId: Long,
     highlightLineIndex: Int?,
+    initialSharedDraft: SharedNoteDraft? = null,
+    onSharedDraftConsumed: () -> Unit = {},
     viewModel: PopViewModel,
     disintegrationController: AsciiDisintegrationController,
     onBack: () -> Unit,
     onOpenReminderEditor: (ReminderDraftTarget) -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val context = LocalContext.current
     val colors = PopTheme.colors
     val scope = rememberCoroutineScope()
     var currentNoteId by remember(initialNoteId) { mutableStateOf(initialNoteId) }
@@ -99,6 +118,7 @@ fun NoteEditorScreen(
     var title by remember(initialNoteId) { mutableStateOf("") }
     var bodyField by remember(initialNoteId) { mutableStateOf(TextFieldValue("")) }
     val content = bodyField.text
+    var debouncedContent by remember(initialNoteId) { mutableStateOf("") }
     val bodyFocusRequester = remember { FocusRequester() }
 
     var isPinned by remember(initialNoteId) { mutableStateOf(false) }
@@ -123,11 +143,25 @@ fun NoteEditorScreen(
                 text = loaded.content,
                 selection = TextRange(loaded.content.length)
             )
+            debouncedContent = loaded.content
             isPinned = loaded.isPinned
             isArchived = loaded.isArchived
             initializedFromDb = true
         }
         lastSavedAt = loaded.updatedAt
+    }
+
+    LaunchedEffect(initialNoteId, initialSharedDraft?.token) {
+        val shared = initialSharedDraft ?: return@LaunchedEffect
+        if (initialNoteId <= 0L) {
+            title = shared.title
+            bodyField = TextFieldValue(
+                text = shared.content,
+                selection = TextRange(shared.content.length)
+            )
+            debouncedContent = shared.content
+            onSharedDraftConsumed()
+        }
     }
 
     val attachedReminders: List<ReminderEntity> = remember(observedNote?.reminders) {
@@ -136,7 +170,53 @@ fun NoteEditorScreen(
             ?: emptyList()
     }
 
+    val exportTxtLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("text/plain")
+    ) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        val plainText = PopBackupSerializer.formatNoteAsPlainText(
+            title = title,
+            content = content,
+            reminders = attachedReminders
+        )
+        scope.launch {
+            runCatching {
+                withContext(Dispatchers.IO) {
+                    context.contentResolver.openOutputStream(uri)?.use { stream ->
+                        stream.write(plainText.toByteArray(Charsets.UTF_8))
+                        stream.flush()
+                    } ?: error("Tidak dapat menulis file teks.")
+                }
+            }.onSuccess {
+                viewModel.postFeedback("Catatan diekspor (.txt)")
+            }.onFailure {
+                viewModel.postFeedback("Gagal mengekspor catatan", isError = true)
+            }
+        }
+    }
+
+    LaunchedEffect(content) {
+        if (content.isBlank()) {
+            debouncedContent = ""
+        } else {
+            delay(250L)
+            debouncedContent = content
+        }
+    }
+
     val parsedLines = remember(content) { NoteLineParser.parseNonEmptyLines(content) }
+    val debouncedLines = remember(debouncedContent) { NoteLineParser.parseNonEmptyLines(debouncedContent) }
+    val autoSmartSuggestions = remember(debouncedLines, attachedReminders) {
+        debouncedLines
+            .mapNotNull { line ->
+                val suggestion = line.timeSuggestion ?: return@mapNotNull null
+                if (line.isChecked) return@mapNotNull null
+                if (attachedReminders.any { it.lineIndex == line.index }) return@mapNotNull null
+                line to suggestion
+            }
+            .sortedBy { it.second.suggestedMillis }
+            .take(3)
+    }
     val checklistLines = remember(parsedLines) { parsedLines.filter { it.isChecklist } }
     val checkedChecklistCount = remember(checklistLines) { checklistLines.count { it.isChecked } }
     val hasLines = parsedLines.isNotEmpty()
@@ -276,6 +356,17 @@ fun NoteEditorScreen(
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f)
             )
+            if (title.isNotBlank() || content.isNotBlank()) {
+                PopIconButton(
+                    iconRes = R.drawable.ic_pop_export,
+                    contentDescription = "Ekspor ke teks (.txt)",
+                    tint = colors.textMuted,
+                    bordered = false,
+                    onClick = {
+                        exportTxtLauncher.launch(PopBackupSerializer.defaultNoteFileName(title))
+                    }
+                )
+            }
             PopIconButton(
                 iconRes = R.drawable.ic_pop_pin,
                 contentDescription = "Sematkan",
@@ -422,6 +513,32 @@ fun NoteEditorScreen(
                         color = colors.textMuted,
                         modifier = Modifier.padding(start = 4.dp)
                     )
+                }
+            }
+
+            // Auto-Surface Smart Time Chip Strip (appears automatically while typing when Pilih Baris is closed)
+            AnimatedVisibility(
+                visible = !showLinePicker && autoSmartSuggestions.isNotEmpty(),
+                enter = expandVertically(tween(220, easing = FastOutSlowInEasing)) + fadeIn(tween(220)),
+                exit = shrinkVertically(tween(180)) + fadeOut(tween(150))
+            ) {
+                FlowRow(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .animateContentSize(animationSpec = tween(220, easing = FastOutSlowInEasing)),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    autoSmartSuggestions.forEach { (line, detected) ->
+                        val chipText = formatAutoSuggestionChipLabel(
+                            suggestion = detected,
+                            totalCount = autoSmartSuggestions.size
+                        )
+                        SmartTimeSuggestionChip(
+                            labelText = chipText,
+                            onClick = { openLineReminderDialog(line, detected) }
+                        )
+                    }
                 }
             }
 
@@ -657,7 +774,7 @@ private fun InteractiveNoteLineRow(
         ) {
             suggestion?.let { detected ->
                 SmartTimeSuggestionChip(
-                    displayLabel = detected.displayLabel,
+                    labelText = "Pasang ${detected.displayLabel}",
                     onClick = { onOpenReminder(detected) },
                     modifier = Modifier.padding(
                         start = if (line.isChecklist) 36.dp else 20.dp,
@@ -700,6 +817,8 @@ private fun AsciiCheckboxToggle(
     )
     val shape = RoundedCornerShape(PopTheme.radii.sharp)
 
+    val glyph = rememberAsciiCheckboxGlyph(checked)
+
     Box(
         modifier = modifier
             .graphicsLayer {
@@ -717,7 +836,7 @@ private fun AsciiCheckboxToggle(
         contentAlignment = Alignment.Center
     ) {
         Text(
-            text = if (checked) "[✓]" else "[ ]",
+            text = glyph,
             style = PopTheme.typography.codeLine,
             color = fg
         )
@@ -845,9 +964,49 @@ private fun EditorAttachedReminderCard(
     }
 }
 
+private fun formatAutoSuggestionChipLabel(
+    suggestion: ParsedTimeSuggestion,
+    totalCount: Int
+): String {
+    val clean = suggestion.cleanedLabel.trim()
+    val hasDistinctLabel = clean.isNotEmpty() && !clean.equals(suggestion.rawMatch.trim(), ignoreCase = true)
+    if (totalCount == 1 && !hasDistinctLabel) {
+        return "Pasang ${suggestion.displayLabel}"
+    }
+    val shortLabel = if (clean.length <= 18) clean else clean.take(17).trimEnd() + "…"
+    val compactWhen = compactSmartWhen(suggestion.displayLabel)
+    return if (hasDistinctLabel) {
+        "$shortLabel · $compactWhen"
+    } else {
+        "Pasang ${suggestion.displayLabel}"
+    }
+}
+
+private fun compactSmartWhen(displayLabel: String): String {
+    val trimmed = displayLabel.trim()
+    if (trimmed.startsWith("+")) {
+        return trimmed.substringBefore(" (")
+    }
+    if (trimmed.startsWith("Hari ini · ")) {
+        return trimmed.removePrefix("Hari ini · ")
+    }
+    if (trimmed.startsWith("Besok · ")) {
+        return "Besok ${trimmed.removePrefix("Besok · ")}"
+    }
+    // e.g. "Rabu, 23 Des · 09:00" -> "Rab 09:00"
+    val commaIdx = trimmed.indexOf(',')
+    val dotIdx = trimmed.lastIndexOf("·")
+    if (commaIdx > 0 && dotIdx > commaIdx) {
+        val dayShort = trimmed.substring(0, commaIdx).take(3)
+        val clock = trimmed.substring(dotIdx + 1).trim()
+        return "$dayShort $clock"
+    }
+    return trimmed
+}
+
 @Composable
 private fun SmartTimeSuggestionChip(
-    displayLabel: String,
+    labelText: String,
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -855,7 +1014,7 @@ private fun SmartTimeSuggestionChip(
     val interactionSource = remember { MutableInteractionSource() }
     val pressed by interactionSource.collectIsPressedAsState()
     val scale by animateFloatAsState(
-        targetValue = if (pressed) 0.96f else 1f,
+        targetValue = if (pressed) 0.97f else 1f,
         animationSpec = spring(dampingRatio = 0.72f, stiffness = 620f),
         label = "smart_chip_scale"
     )
@@ -872,6 +1031,7 @@ private fun SmartTimeSuggestionChip(
                 scaleX = scale
                 scaleY = scale
             }
+            .animateContentSize(animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing))
             .background(bg, shape)
             .border(PopTheme.radii.borderWidth, colors.borderStrong, shape)
             .clickable(
@@ -888,10 +1048,11 @@ private fun SmartTimeSuggestionChip(
             color = colors.textPrimary
         )
         Spacer(modifier = Modifier.width(5.dp))
-        Text(
-            text = "Pasang $displayLabel",
+        AsciiScrambleRevealText(
+            targetText = labelText,
             style = PopTheme.typography.badge,
             color = colors.textSecondary,
+            scrambleColor = colors.textMuted,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis
         )

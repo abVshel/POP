@@ -57,6 +57,12 @@ interface PopDao {
     @Query("SELECT * FROM notes WHERE id = :noteId LIMIT 1")
     suspend fun getNoteById(noteId: Long): NoteEntity?
 
+    @Query("SELECT * FROM notes ORDER BY id ASC")
+    suspend fun getAllNotes(): List<NoteEntity>
+
+    @Query("SELECT * FROM reminders ORDER BY id ASC")
+    suspend fun getAllReminders(): List<ReminderEntity>
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertNote(note: NoteEntity): Long
 

@@ -420,6 +420,28 @@ class PopViewModel(
         }
     }
 
+    suspend fun buildBackupJson(): String = repository.exportBackupJson()
+
+    fun restoreBackupJson(rawJson: String) {
+        viewModelScope.launch {
+            repository.restoreBackupJson(rawJson)
+                .onSuccess { result ->
+                    val message = if (result.restoredNotes == 0 && result.restoredReminders == 0) {
+                        "Semua data backup sudah ada"
+                    } else {
+                        "Dipulihkan: ${result.restoredNotes} catatan, ${result.restoredReminders} pengingat"
+                    }
+                    postFeedback(message)
+                }
+                .onFailure { error ->
+                    postFeedback(
+                        error.message ?: "File backup tidak valid atau rusak",
+                        isError = true
+                    )
+                }
+        }
+    }
+
     class Factory(
         private val repository: PopRepository,
         private val themePreferences: ThemePreferences

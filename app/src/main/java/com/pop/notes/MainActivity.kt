@@ -46,6 +46,7 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import com.pop.notes.alarm.ReminderScheduler
+import com.pop.notes.data.backup.PopBackupSerializer
 import com.pop.notes.ui.DashboardTab
 import com.pop.notes.ui.PopViewModel
 import com.pop.notes.ui.ReminderFilter
@@ -56,13 +57,17 @@ import com.pop.notes.ui.components.PopSplashOverlay
 import com.pop.notes.ui.components.rememberAsciiDisintegrationController
 import com.pop.notes.ui.screens.DashboardScreen
 import com.pop.notes.ui.screens.NoteEditorScreen
+import com.pop.notes.ui.screens.PopDataBackupDialog
 import com.pop.notes.ui.screens.ReminderDraftTarget
 import com.pop.notes.ui.screens.ReminderEditorDialog
+import com.pop.notes.ui.screens.SharedNoteDraft
 import com.pop.notes.ui.theme.PopTheme
 import com.pop.notes.widget.PopRemindersWidgetProvider
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 sealed class DeepLinkRequest {
     data class OpenNote(
@@ -73,6 +78,12 @@ sealed class DeepLinkRequest {
 
     data class OpenReminders(
         val openNewReminderDialog: Boolean,
+        val token: Long = System.nanoTime()
+    ) : DeepLinkRequest()
+
+    data class ShareText(
+        val subject: String?,
+        val text: String,
         val token: Long = System.nanoTime()
     ) : DeepLinkRequest()
 }
@@ -123,6 +134,21 @@ class MainActivity : ComponentActivity() {
 
     private fun captureDeepLink(intent: Intent?) {
         if (intent == null) return
+        if (intent.action == Intent.ACTION_SEND && intent.type?.startsWith("text/") == true) {
+            val sharedText = intent.getStringExtra(Intent.EXTRA_TEXT)?.trim().orEmpty()
+            val sharedSubject = intent.getStringExtra(Intent.EXTRA_SUBJECT)?.trim()?.takeIf { it.isNotEmpty() }
+            intent.removeExtra(Intent.EXTRA_TEXT)
+            intent.removeExtra(Intent.EXTRA_SUBJECT)
+            intent.action = null
+            if (sharedText.isNotEmpty() || sharedSubject != null) {
+                pendingDeepLink.value = DeepLinkRequest.ShareText(
+                    subject = sharedSubject,
+                    text = sharedText
+                )
+            }
+            return
+        }
+
         val openNewReminder = intent.getBooleanExtra(PopRemindersWidgetProvider.EXTRA_OPEN_NEW_REMINDER, false)
         val openTab = intent.getStringExtra(PopRemindersWidgetProvider.EXTRA_OPEN_TAB)
         if (openNewReminder || openTab == PopRemindersWidgetProvider.TAB_REMINDERS) {
@@ -162,6 +188,48 @@ private fun PopAppRoot(
     var showSplash by remember { mutableStateOf(true) }
     var reminderDraft by remember { mutableStateOf<ReminderDraftTarget?>(null) }
     var allowNotePickerInDialog by remember { mutableStateOf(false) }
+    var pendingSharedDraft by remember { mutableStateOf<SharedNoteDraft?>(null) }
+    var showBackupDialog by remember { mutableStateOf(false) }
+
+    val exportBackupLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/json")
+    ) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        scope.launch {
+            runCatching {
+                val json = viewModel.buildBackupJson()
+                withContext(Dispatchers.IO) {
+                    context.contentResolver.openOutputStream(uri)?.use { stream ->
+                        stream.write(json.toByteArray(Charsets.UTF_8))
+                        stream.flush()
+                    } ?: error("Tidak dapat membuka lokasi tujuan.")
+                }
+            }.onSuccess {
+                viewModel.postFeedback("Backup disimpan")
+            }.onFailure {
+                viewModel.postFeedback("Gagal menyimpan backup", isError = true)
+            }
+        }
+    }
+
+    val importBackupLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        scope.launch {
+            runCatching {
+                withContext(Dispatchers.IO) {
+                    context.contentResolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)?.use {
+                        it.readText()
+                    } ?: error("Tidak dapat membaca file backup.")
+                }
+            }.onSuccess { rawJson ->
+                viewModel.restoreBackupJson(rawJson)
+            }.onFailure {
+                viewModel.postFeedback("Gagal membaca file backup", isError = true)
+            }
+        }
+    }
 
     fun checkNotificationPermission(): Boolean {
         return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
@@ -216,6 +284,17 @@ private fun PopAppRoot(
                 }
                 onDeepLinkConsumed()
             }
+            is DeepLinkRequest.ShareText -> {
+                showSplash = false
+                pendingSharedDraft = SharedNoteDraft(
+                    title = req.subject.orEmpty(),
+                    content = req.text,
+                    token = req.token
+                )
+                navController.popBackStack("dashboard", inclusive = false)
+                navController.navigate("editor/0?highlightLine=-1")
+                onDeepLinkConsumed()
+            }
             null -> Unit
         }
     }
@@ -262,6 +341,7 @@ private fun PopAppRoot(
                         onReminderSearchQueryChange = viewModel::updateReminderSearchQuery,
                         onNoteSearchQueryChange = viewModel::updateNoteSearchQuery,
                         onToggleArchivedView = viewModel::setShowArchivedNotes,
+                        onOpenBackupDialog = { showBackupDialog = true },
                         onToggleTheme = viewModel::toggleTheme,
                         onRetry = viewModel::retry,
                         onOpenNote = { noteId, lineIndex ->
@@ -304,6 +384,8 @@ private fun PopAppRoot(
                     NoteEditorScreen(
                         initialNoteId = noteId,
                         highlightLineIndex = highlightLine,
+                        initialSharedDraft = if (noteId <= 0L) pendingSharedDraft else null,
+                        onSharedDraftConsumed = { pendingSharedDraft = null },
                         viewModel = viewModel,
                         disintegrationController = disintegrationController,
                         onBack = { navController.popBackStack() },
@@ -331,6 +413,19 @@ private fun PopAppRoot(
                         onDismiss = viewModel::dismissFeedback
                     )
                 }
+            }
+
+            // Local Data & Backup Dialog
+            if (showBackupDialog) {
+                PopDataBackupDialog(
+                    onDismiss = { showBackupDialog = false },
+                    onExportJson = {
+                        exportBackupLauncher.launch(PopBackupSerializer.defaultBackupFileName())
+                    },
+                    onImportJson = {
+                        importBackupLauncher.launch(arrayOf("application/json", "text/plain", "*/*"))
+                    }
+                )
             }
 
             // Reminder Editor Modal Dialog

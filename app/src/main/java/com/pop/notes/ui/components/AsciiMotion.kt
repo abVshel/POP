@@ -55,6 +55,10 @@ import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -203,6 +207,53 @@ class AsciiDisintegrationController {
         }
         burstVersion++
     }
+
+    /**
+     * Lighter ~350ms dissolve/reassemble variation for archiving or restoring notes.
+     * Archiving drifts softly downward/inward; restoring lifts softly upward.
+     */
+    fun triggerArchiveTransition(boundsInRoot: Rect?, isRestoring: Boolean) {
+        if (boundsInRoot == null || boundsInRoot.isEmpty) return
+        val rng = Random(System.nanoTime())
+        val safeCount = 36
+        val aspect = (boundsInRoot.width / boundsInRoot.height.coerceAtLeast(1f)).coerceIn(0.6f, 4.5f)
+        val cols = ceil(sqrt(safeCount * aspect)).toInt().coerceAtLeast(4)
+        val rows = ceil(safeCount / cols.toFloat()).toInt().coerceAtLeast(2)
+
+        for (r in 0 until rows) {
+            for (c in 0 until cols) {
+                if (particles.size >= 140) break
+                val fx = ((c + 0.25f + rng.nextFloat() * 0.5f) / cols).coerceIn(0.03f, 0.97f)
+                val fy = ((r + 0.25f + rng.nextFloat() * 0.5f) / rows).coerceIn(0.03f, 0.97f)
+                val startX = boundsInRoot.left + boundsInRoot.width * fx
+                val startY = boundsInRoot.top + boundsInRoot.height * fy
+                val horizontalDrift = (0.5f - fx) * 42f + (rng.nextFloat() - 0.5f) * 28f
+                val verticalDrift = if (isRestoring) {
+                    -(32f + rng.nextFloat() * 68f)
+                } else {
+                    24f + rng.nextFloat() * 58f
+                }
+                val waveDelay = (if (isRestoring) (1f - fy) else fy) * 55f
+                val life = 320f + rng.nextFloat() * 55f
+
+                particles.add(
+                    AsciiParticle(
+                        x = startX,
+                        y = startY,
+                        vx = horizontalDrift,
+                        vy = verticalDrift,
+                        ageMs = 0f,
+                        delayMs = waveDelay,
+                        maxLifeMs = life,
+                        sizeSp = 10f + rng.nextFloat() * 2.5f,
+                        startTier = if (isRestoring) 1 else 0,
+                        isAccent = (r + c) % 2 == 0
+                    )
+                )
+            }
+        }
+        burstVersion++
+    }
 }
 
 @Composable
@@ -341,6 +392,117 @@ fun PopAsciiSpinner(
             )
         }
     }
+}
+
+private val SOFT_SCRAMBLE_POOL = charArrayOf('·', ':', '+', '=', '*', '~', '░')
+
+/**
+ * Editorial monochrome ASCII decode/scramble-to-reveal text.
+ * Softly resolves characters from left to right using a gentle glyph pool,
+ * only re-running when [targetText] first appears or actually changes.
+ */
+@Composable
+fun AsciiScrambleRevealText(
+    targetText: String,
+    modifier: Modifier = Modifier,
+    style: TextStyle = PopTheme.typography.badge,
+    color: Color = PopTheme.colors.textSecondary,
+    scrambleColor: Color = PopTheme.colors.textMuted,
+    maxLines: Int = 1,
+    overflow: TextOverflow = TextOverflow.Ellipsis,
+    durationMs: Int = 410,
+    stepMs: Long = 38L
+) {
+    if (targetText.isEmpty()) return
+
+    var lockedCount by remember(targetText) { mutableIntStateOf(0) }
+    var visibleCount by remember(targetText) { mutableIntStateOf(0) }
+    var stepTick by remember(targetText) { mutableIntStateOf(0) }
+
+    LaunchedEffect(targetText) {
+        val totalSteps = (durationMs / stepMs.toInt()).coerceAtLeast(6)
+        val length = targetText.length
+        for (step in 1..totalSteps) {
+            val t = step.toFloat() / totalSteps.toFloat()
+            val eased = 1f - (1f - t).pow(2.3f)
+            lockedCount = (eased * length).toInt().coerceIn(0, length)
+            visibleCount = ((eased * 1.18f).coerceAtMost(1f) * length)
+                .toInt()
+                .coerceIn(lockedCount.coerceAtLeast(1), length)
+            stepTick = step
+            if (step < totalSteps) {
+                delay(stepMs)
+            }
+        }
+        lockedCount = length
+        visibleCount = length
+    }
+
+    val rendered = remember(targetText, lockedCount, visibleCount, stepTick, color, scrambleColor) {
+        if (lockedCount >= targetText.length) {
+            buildAnnotatedString {
+                pushStyle(SpanStyle(color = color))
+                append(targetText)
+                pop()
+            }
+        } else {
+            val seed = targetText.hashCode() and 0x7FFF
+            val poolSize = SOFT_SCRAMBLE_POOL.size
+            val end = visibleCount.coerceIn(0, targetText.length)
+            val lock = lockedCount.coerceIn(0, end)
+
+            buildAnnotatedString {
+                if (lock > 0) {
+                    pushStyle(SpanStyle(color = color))
+                    append(targetText, 0, lock)
+                    pop()
+                }
+                if (end > lock) {
+                    pushStyle(SpanStyle(color = scrambleColor))
+                    for (i in lock until end) {
+                        val ch = targetText[i]
+                        if (ch == ' ' || ch == '·') {
+                            append(ch)
+                        } else {
+                            val idx = (seed + i * 7 + stepTick * 3) % poolSize
+                            append(SOFT_SCRAMBLE_POOL[idx])
+                        }
+                    }
+                    pop()
+                }
+            }
+        }
+    }
+
+    Text(
+        text = rendered,
+        style = style,
+        maxLines = maxLines,
+        overflow = overflow,
+        modifier = modifier
+    )
+}
+
+/**
+ * Quiet ~200ms scramble-to-check glyph state ([ ] -> [+] -> [✓] and reverse) with zero haptics.
+ * Renders immediately on initial composition without spurious flicker.
+ */
+@Composable
+fun rememberAsciiCheckboxGlyph(checked: Boolean): String {
+    var previousChecked by remember { mutableStateOf(checked) }
+    var glyph by remember { mutableStateOf(if (checked) "[✓]" else "[ ]") }
+
+    LaunchedEffect(checked) {
+        if (checked != previousChecked) {
+            glyph = "[+]"
+            delay(100L)
+            glyph = if (checked) "[✓]" else "[ ]"
+            previousChecked = checked
+        } else {
+            glyph = if (checked) "[✓]" else "[ ]"
+        }
+    }
+    return glyph
 }
 
 /**

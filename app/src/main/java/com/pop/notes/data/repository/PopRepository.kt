@@ -1,6 +1,8 @@
 package com.pop.notes.data.repository
 
 import com.pop.notes.alarm.ReminderScheduler
+import com.pop.notes.data.backup.PopBackupRestoreResult
+import com.pop.notes.data.backup.PopBackupSerializer
 import com.pop.notes.data.local.NoteEntity
 import com.pop.notes.data.local.NoteWithReminders
 import com.pop.notes.data.local.PopDao
@@ -274,5 +276,73 @@ class PopRepository(
         val active = dao.getActiveRemindersForScheduling()
         scheduler.rescheduleAll(active)
         onRemindersChanged()
+    }
+
+    suspend fun exportBackupJson(): String {
+        val notes = dao.getAllNotes()
+        val reminders = dao.getAllReminders()
+        return PopBackupSerializer.serialize(notes = notes, reminders = reminders)
+    }
+
+    suspend fun restoreBackupJson(rawJson: String): Result<PopBackupRestoreResult> {
+        val payload = PopBackupSerializer.deserialize(rawJson).getOrElse { error ->
+            return Result.failure(error)
+        }
+
+        val existingNotes = dao.getAllNotes().toMutableList()
+        val existingReminders = dao.getAllReminders().toMutableList()
+        val noteIdMap = mutableMapOf<Long, Long>()
+
+        var restoredNotes = 0
+        var skippedNotes = 0
+
+        payload.notes.forEach { backupNote ->
+            val duplicate = existingNotes.firstOrNull { existing ->
+                existing.title == backupNote.title &&
+                    existing.content == backupNote.content &&
+                    existing.createdAt == backupNote.createdAt
+            }
+            if (duplicate != null) {
+                noteIdMap[backupNote.id] = duplicate.id
+                skippedNotes++
+            } else {
+                val insertedId = dao.insertNote(backupNote.copy(id = 0L))
+                noteIdMap[backupNote.id] = insertedId
+                existingNotes.add(backupNote.copy(id = insertedId))
+                restoredNotes++
+            }
+        }
+
+        var restoredReminders = 0
+        var skippedReminders = 0
+
+        payload.reminders.forEach { backupReminder ->
+            val mappedNoteId = noteIdMap[backupReminder.noteId] ?: return@forEach
+            val duplicate = existingReminders.firstOrNull { existing ->
+                existing.noteId == mappedNoteId &&
+                    existing.title == backupReminder.title &&
+                    existing.triggerAtMillis == backupReminder.triggerAtMillis &&
+                    existing.lineIndex == backupReminder.lineIndex
+            }
+            if (duplicate != null) {
+                skippedReminders++
+            } else {
+                val toInsert = backupReminder.copy(id = 0L, noteId = mappedNoteId)
+                val insertedId = dao.insertReminder(toInsert)
+                existingReminders.add(toInsert.copy(id = insertedId))
+                restoredReminders++
+            }
+        }
+
+        rescheduleAllActiveReminders()
+
+        return Result.success(
+            PopBackupRestoreResult(
+                restoredNotes = restoredNotes,
+                restoredReminders = restoredReminders,
+                skippedNotes = skippedNotes,
+                skippedReminders = skippedReminders
+            )
+        )
     }
 }

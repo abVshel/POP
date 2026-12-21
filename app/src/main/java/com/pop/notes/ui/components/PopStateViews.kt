@@ -93,7 +93,8 @@ fun PopEmptyState(
         ) {
             DenseAsciiArt(
                 lines = asciiLines,
-                fontSize = 9.5.sp
+                fontSize = 9.5.sp,
+                revealOnMount = true
             )
             Spacer(modifier = Modifier.height(PopTheme.spacing.xl))
             Text(

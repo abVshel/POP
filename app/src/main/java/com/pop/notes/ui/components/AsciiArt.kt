@@ -1,5 +1,6 @@
 package com.pop.notes.ui.components
 
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
@@ -11,13 +12,18 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.width
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -43,9 +49,23 @@ fun DenseAsciiArt(
     modifier: Modifier = Modifier,
     fontSize: TextUnit = 9.5.sp,
     animateAmbient: Boolean = true,
-    baseAlpha: Float = 1f
+    baseAlpha: Float = 1f,
+    revealOnMount: Boolean = false
 ) {
     val colors = PopTheme.colors
+
+    // One-shot top-to-bottom dot-matrix print reveal (~460ms), keyed on lines so it never replays on recomposition.
+    val revealProgress = remember(lines, revealOnMount) {
+        Animatable(if (revealOnMount) 0f else 1f)
+    }
+    LaunchedEffect(lines, revealOnMount) {
+        if (revealOnMount && revealProgress.value < 1f) {
+            revealProgress.animateTo(
+                targetValue = 1f,
+                animationSpec = tween(durationMillis = 460, easing = FastOutSlowInEasing)
+            )
+        }
+    }
 
     val breathAlpha = if (animateAmbient) {
         val infinite = rememberInfiniteTransition(label = "dense_ascii_ambient")
@@ -104,6 +124,32 @@ fun DenseAsciiArt(
         }
     }
 
+    val revealValue = revealProgress.value
+    val revealModifier = if (revealOnMount && revealValue < 0.999f) {
+        Modifier
+            .graphicsLayer {
+                alpha = breathAlpha
+                compositingStrategy = CompositingStrategy.Offscreen
+            }
+            .drawWithContent {
+                drawContent()
+                val edge = (revealValue * 1.25f).coerceIn(0f, 1.25f)
+                val featherStart = (edge - 0.25f).coerceIn(0f, 1f)
+                val featherEnd = edge.coerceIn(0.01f, 1f)
+                drawRect(
+                    brush = Brush.verticalGradient(
+                        0f to Color.White,
+                        featherStart to Color.White,
+                        featherEnd to Color.Transparent,
+                        1f to Color.Transparent
+                    ),
+                    blendMode = BlendMode.DstIn
+                )
+            }
+    } else {
+        Modifier.graphicsLayer { alpha = breathAlpha }
+    }
+
     Text(
         text = styledText,
         style = TextStyle(
@@ -114,7 +160,7 @@ fun DenseAsciiArt(
         ),
         softWrap = false,
         overflow = TextOverflow.Clip,
-        modifier = modifier.graphicsLayer { alpha = breathAlpha }
+        modifier = modifier.then(revealModifier)
     )
 }
 

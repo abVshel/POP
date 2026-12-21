@@ -87,6 +87,7 @@ fun DashboardScreen(
     onReminderSearchQueryChange: (String) -> Unit,
     onNoteSearchQueryChange: (String) -> Unit,
     onToggleArchivedView: (Boolean) -> Unit,
+    onOpenBackupDialog: () -> Unit,
     onToggleTheme: () -> Unit,
     onRetry: () -> Unit,
     onOpenNote: (noteId: Long, highlightLineIndex: Int?) -> Unit,
@@ -184,6 +185,12 @@ fun DashboardScreen(
                                 }
                             }
                         }
+                    )
+                    Spacer(modifier = Modifier.width(PopTheme.spacing.xs))
+                    PopIconButton(
+                        iconRes = R.drawable.ic_pop_backup,
+                        contentDescription = "Data dan cadangan lokal",
+                        onClick = onOpenBackupDialog
                     )
                     Spacer(modifier = Modifier.width(PopTheme.spacing.xs))
                     PopIconButton(
@@ -920,12 +927,12 @@ private fun NoteRowCard(
 
     val cardAlpha by animateFloatAsState(
         targetValue = if (isDisintegrating) 0f else 1f,
-        animationSpec = tween(durationMillis = 180),
+        animationSpec = tween(durationMillis = 240),
         label = "note_melt_alpha"
     )
     val cardScale by animateFloatAsState(
         targetValue = if (isDisintegrating) 0.96f else 1f,
-        animationSpec = tween(durationMillis = 180),
+        animationSpec = tween(durationMillis = 240),
         label = "note_melt_scale"
     )
 
@@ -1031,9 +1038,12 @@ private fun NoteRowCard(
                     onClick = {
                         if (!isDisintegrating) {
                             isDisintegrating = true
-                            disintegrationController.triggerBurst(cardBounds)
+                            disintegrationController.triggerArchiveTransition(
+                                boundsInRoot = cardBounds,
+                                isRestoring = note.isArchived
+                            )
                             scope.launch {
-                                delay(220L)
+                                delay(330L)
                                 onToggleArchive()
                             }
                         }

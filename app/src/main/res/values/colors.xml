@@ -14,4 +14,5 @@
     <color name="pop_widget_on_accent">#141514</color>
     <color name="pop_widget_status_overdue">#D98A7A</color>
     <color name="pop_widget_status_snoozed">#C8BE94</color>
+    <color name="pop_widget_danger">#E05252</color>
 </resources>

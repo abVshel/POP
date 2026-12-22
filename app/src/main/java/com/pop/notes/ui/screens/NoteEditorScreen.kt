@@ -1,8 +1,6 @@
 package com.pop.notes.ui.screens
 
 import androidx.activity.compose.BackHandler
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.animateContentSize
@@ -45,6 +43,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -55,7 +54,6 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.TextFieldValue
@@ -64,7 +62,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.pop.notes.R
-import com.pop.notes.data.backup.PopBackupSerializer
 import com.pop.notes.data.local.ReminderEntity
 import com.pop.notes.data.model.NoteLineParser
 import com.pop.notes.data.model.ParsedNoteLine
@@ -84,10 +81,8 @@ import com.pop.notes.ui.components.rememberAsciiCheckboxGlyph
 import com.pop.notes.ui.theme.PopMotion
 import com.pop.notes.ui.theme.PopTheme
 import com.pop.notes.ui.util.PopDateFormatters
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 
 data class SharedNoteDraft(
     val title: String,
@@ -108,7 +103,6 @@ fun NoteEditorScreen(
     onOpenReminderEditor: (ReminderDraftTarget) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val context = LocalContext.current
     val colors = PopTheme.colors
     val scope = rememberCoroutineScope()
     var currentNoteId by remember(initialNoteId) { mutableStateOf(initialNoteId) }
@@ -126,6 +120,7 @@ fun NoteEditorScreen(
     var lastSavedAt by remember(initialNoteId) { mutableStateOf<Long?>(null) }
     var initializedFromDb by remember(initialNoteId) { mutableStateOf(initialNoteId <= 0L) }
     var showLinePicker by remember(highlightLineIndex) { mutableStateOf(highlightLineIndex != null) }
+    var isZenMode by rememberSaveable(initialNoteId) { mutableStateOf(false) }
 
     var editorBounds by remember { mutableStateOf<Rect?>(null) }
     var isDeletingEditor by remember { mutableStateOf(false) }
@@ -168,31 +163,6 @@ fun NoteEditorScreen(
         observedNote?.reminders
             ?.sortedWith(compareBy({ !ReminderStatus.fromName(it.status).isActive() }, { it.triggerAtMillis }))
             ?: emptyList()
-    }
-
-    val exportTxtLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.CreateDocument("text/plain")
-    ) { uri ->
-        if (uri == null) return@rememberLauncherForActivityResult
-        val plainText = PopBackupSerializer.formatNoteAsPlainText(
-            title = title,
-            content = content,
-            reminders = attachedReminders
-        )
-        scope.launch {
-            runCatching {
-                withContext(Dispatchers.IO) {
-                    context.contentResolver.openOutputStream(uri)?.use { stream ->
-                        stream.write(plainText.toByteArray(Charsets.UTF_8))
-                        stream.flush()
-                    } ?: error("Tidak dapat menulis file teks.")
-                }
-            }.onSuccess {
-                viewModel.postFeedback("Catatan diekspor (.txt)")
-            }.onFailure {
-                viewModel.postFeedback("Gagal mengekspor catatan", isError = true)
-            }
-        }
     }
 
     LaunchedEffect(content) {
@@ -301,17 +271,43 @@ fun NoteEditorScreen(
         }
     }
 
-    fun handleInsertChecklist() {
-        val updated = NoteLineParser.insertChecklistLine(content)
+    fun handleToggleChecklistAtCursor() {
+        val result = NoteLineParser.toggleChecklistAtCursor(
+            rawBody = bodyField.text,
+            cursorIndex = bodyField.selection.start
+        )
         bodyField = TextFieldValue(
-            text = updated,
-            selection = TextRange(updated.length)
+            text = result.text,
+            selection = TextRange(result.cursorIndex)
         )
         runCatching { bodyFocusRequester.requestFocus() }
     }
 
+    fun handleBodyValueChange(incoming: TextFieldValue) {
+        if (bodyField.selection.collapsed && incoming.selection.collapsed) {
+            val smartEdit = NoteLineParser.applySmartChecklistTextChange(
+                oldText = bodyField.text,
+                oldCursor = bodyField.selection.start,
+                newText = incoming.text,
+                newCursor = incoming.selection.start
+            )
+            if (smartEdit != null) {
+                bodyField = TextFieldValue(
+                    text = smartEdit.text,
+                    selection = TextRange(smartEdit.cursorIndex)
+                )
+                return
+            }
+        }
+        bodyField = incoming
+    }
+
     fun handleBack() {
         if (isDeletingEditor) return
+        if (isZenMode) {
+            isZenMode = false
+            return
+        }
         persistAndThen(showToast = false) { onBack() }
     }
 
@@ -349,71 +345,81 @@ fun NoteEditorScreen(
             )
             Spacer(modifier = Modifier.width(PopTheme.spacing.sm))
             Text(
-                text = statusText,
+                text = if (isZenMode) "Mode Fokus" else statusText,
                 style = PopTheme.typography.timestamp,
                 color = colors.textMuted,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f)
             )
-            if (title.isNotBlank() || content.isNotBlank()) {
-                PopIconButton(
-                    iconRes = R.drawable.ic_pop_export,
-                    contentDescription = "Ekspor ke teks (.txt)",
-                    tint = colors.textMuted,
-                    bordered = false,
-                    onClick = {
-                        exportTxtLauncher.launch(PopBackupSerializer.defaultNoteFileName(title))
-                    }
-                )
-            }
             PopIconButton(
-                iconRes = R.drawable.ic_pop_pin,
-                contentDescription = "Sematkan",
-                tint = if (isPinned) colors.textPrimary else colors.textMuted,
-                bordered = false,
+                iconRes = if (isZenMode) R.drawable.ic_pop_close else R.drawable.ic_pop_focus,
+                contentDescription = if (isZenMode) "Keluar Mode Fokus" else "Mode Fokus",
+                tint = if (isZenMode) colors.textPrimary else colors.textMuted,
+                bordered = isZenMode,
                 onClick = {
-                    isPinned = !isPinned
-                    if (currentNoteId > 0L) {
-                        viewModel.togglePin(currentNoteId, !isPinned)
+                    val enteringZen = !isZenMode
+                    isZenMode = enteringZen
+                    if (enteringZen) {
+                        showLinePicker = false
                     }
                 }
             )
-            if (currentNoteId > 0L) {
-                PopIconButton(
-                    iconRes = if (isArchived) R.drawable.ic_pop_unarchive else R.drawable.ic_pop_archive,
-                    contentDescription = if (isArchived) "Pulihkan" else "Arsipkan",
-                    tint = colors.textMuted,
-                    bordered = false,
-                    onClick = {
-                        viewModel.setArchived(currentNoteId, !isArchived)
-                        onBack()
-                    }
-                )
-                PopIconButton(
-                    iconRes = R.drawable.ic_pop_delete,
-                    contentDescription = "Hapus",
-                    tint = colors.statusOverdue,
-                    bordered = false,
-                    onClick = {
-                        if (!isDeletingEditor) {
-                            isDeletingEditor = true
-                            disintegrationController.triggerBurst(editorBounds, count = 60)
-                            scope.launch {
-                                delay(220L)
-                                viewModel.deleteNote(currentNoteId) { onBack() }
+            AnimatedVisibility(
+                visible = !isZenMode,
+                enter = fadeIn(tween(180)),
+                exit = fadeOut(tween(140))
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    PopIconButton(
+                        iconRes = R.drawable.ic_pop_pin,
+                        contentDescription = "Sematkan",
+                        tint = if (isPinned) colors.textPrimary else colors.textMuted,
+                        bordered = false,
+                        onClick = {
+                            isPinned = !isPinned
+                            if (currentNoteId > 0L) {
+                                viewModel.togglePin(currentNoteId, !isPinned)
                             }
                         }
+                    )
+                    if (currentNoteId > 0L) {
+                        PopIconButton(
+                            iconRes = if (isArchived) R.drawable.ic_pop_unarchive else R.drawable.ic_pop_archive,
+                            contentDescription = if (isArchived) "Pulihkan" else "Arsipkan",
+                            tint = colors.textMuted,
+                            bordered = false,
+                            onClick = {
+                                viewModel.setArchived(currentNoteId, !isArchived)
+                                onBack()
+                            }
+                        )
+                        PopIconButton(
+                            iconRes = R.drawable.ic_pop_delete,
+                            contentDescription = "Hapus",
+                            tint = colors.statusOverdue,
+                            bordered = false,
+                            onClick = {
+                                if (!isDeletingEditor) {
+                                    isDeletingEditor = true
+                                    disintegrationController.triggerBurst(editorBounds, count = 60)
+                                    scope.launch {
+                                        delay(220L)
+                                        viewModel.deleteNote(currentNoteId) { onBack() }
+                                    }
+                                }
+                            }
+                        )
                     }
-                )
+                    Spacer(modifier = Modifier.width(PopTheme.spacing.xs))
+                    PopButton(
+                        text = "Simpan",
+                        variant = PopButtonVariant.Primary,
+                        compact = true,
+                        onClick = { persistAndThen(showToast = true) {} }
+                    )
+                }
             }
-            Spacer(modifier = Modifier.width(PopTheme.spacing.xs))
-            PopButton(
-                text = "Simpan",
-                variant = PopButtonVariant.Primary,
-                compact = true,
-                onClick = { persistAndThen(showToast = true) {} }
-            )
         }
 
         PopDivider()
@@ -446,79 +452,85 @@ fun NoteEditorScreen(
                 )
             }
 
-            // Action Strip: Pengingat, Checklist shortcut, Pilih Baris, and subtle line/checklist summary
-            FlowRow(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-                itemVerticalAlignment = Alignment.CenterVertically
+            // Action Strip: Pengingat, Checklist shortcut, Pilih Baris (hidden in Zen Read mode)
+            AnimatedVisibility(
+                visible = !isZenMode,
+                enter = expandVertically(tween(220, easing = FastOutSlowInEasing)) + fadeIn(tween(200)),
+                exit = shrinkVertically(tween(180)) + fadeOut(tween(150))
             ) {
-                PopButton(
-                    text = "Pengingat",
-                    iconRes = R.drawable.ic_pop_bell,
-                    variant = PopButtonVariant.Secondary,
-                    compact = true,
-                    onClick = {
-                        persistAndThen(showToast = false) { savedId ->
-                            if (savedId > 0L) {
-                                onOpenReminderEditor(
-                                    ReminderDraftTarget(
-                                        noteId = savedId,
-                                        noteTitle = title.ifBlank { "Catatan tanpa judul" },
-                                        initialTitle = title.ifBlank {
-                                            parsedLines.firstOrNull()?.cleanText
-                                                ?.ifEmpty { parsedLines.firstOrNull()?.text.orEmpty() }
-                                                .orEmpty()
-                                        }
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    itemVerticalAlignment = Alignment.CenterVertically
+                ) {
+                    PopButton(
+                        text = "Pengingat",
+                        iconRes = R.drawable.ic_pop_bell,
+                        variant = PopButtonVariant.Secondary,
+                        compact = true,
+                        onClick = {
+                            persistAndThen(showToast = false) { savedId ->
+                                if (savedId > 0L) {
+                                    onOpenReminderEditor(
+                                        ReminderDraftTarget(
+                                            noteId = savedId,
+                                            noteTitle = title.ifBlank { "Catatan tanpa judul" },
+                                            initialTitle = title.ifBlank {
+                                                parsedLines.firstOrNull()?.cleanText
+                                                    ?.ifEmpty { parsedLines.firstOrNull()?.text.orEmpty() }
+                                                    .orEmpty()
+                                            }
+                                        )
                                     )
-                                )
-                            } else {
-                                viewModel.postFeedback("Tulis judul atau isi dulu", isError = true)
+                                } else {
+                                    viewModel.postFeedback("Tulis judul atau isi dulu", isError = true)
+                                }
                             }
                         }
-                    }
-                )
-                PopButton(
-                    text = "Checklist",
-                    iconRes = R.drawable.ic_pop_check,
-                    variant = PopButtonVariant.Ghost,
-                    compact = true,
-                    onClick = ::handleInsertChecklist
-                )
-                PopButton(
-                    text = if (showLinePicker) "Selesai Pilih" else "Pilih Baris",
-                    iconRes = R.drawable.ic_pop_line_link,
-                    variant = if (showLinePicker) PopButtonVariant.Primary else PopButtonVariant.Ghost,
-                    compact = true,
-                    onClick = {
-                        if (!hasLines && !showLinePicker) {
-                            viewModel.postFeedback("Tulis isi catatan dulu untuk memilih baris")
-                        } else {
-                            showLinePicker = !showLinePicker
-                        }
-                    },
-                    modifier = Modifier.graphicsLayer {
-                        alpha = if (hasLines || showLinePicker) 1f else 0.45f
-                    }
-                )
-                if (parsedLines.isNotEmpty()) {
-                    val summaryLabel = if (checklistLines.isNotEmpty()) {
-                        "$checkedChecklistCount/${checklistLines.size} selesai"
-                    } else {
-                        "${parsedLines.size} baris"
-                    }
-                    Text(
-                        text = summaryLabel,
-                        style = PopTheme.typography.timestamp,
-                        color = colors.textMuted,
-                        modifier = Modifier.padding(start = 4.dp)
                     )
+                    PopButton(
+                        text = "Checklist",
+                        iconRes = R.drawable.ic_pop_check,
+                        variant = PopButtonVariant.Ghost,
+                        compact = true,
+                        onClick = ::handleToggleChecklistAtCursor
+                    )
+                    PopButton(
+                        text = if (showLinePicker) "Selesai Pilih" else "Pilih Baris",
+                        iconRes = R.drawable.ic_pop_line_link,
+                        variant = if (showLinePicker) PopButtonVariant.Primary else PopButtonVariant.Ghost,
+                        compact = true,
+                        onClick = {
+                            if (!hasLines && !showLinePicker) {
+                                viewModel.postFeedback("Tulis isi catatan dulu untuk memilih baris")
+                            } else {
+                                showLinePicker = !showLinePicker
+                            }
+                        },
+                        modifier = Modifier.graphicsLayer {
+                            alpha = if (hasLines || showLinePicker) 1f else 0.45f
+                        }
+                    )
+                    if (parsedLines.isNotEmpty()) {
+                        val summaryLabel = if (checklistLines.isNotEmpty()) {
+                            "$checkedChecklistCount/${checklistLines.size} selesai"
+                        } else {
+                            "${parsedLines.size} baris"
+                        }
+                        Text(
+                            text = summaryLabel,
+                            style = PopTheme.typography.timestamp,
+                            color = colors.textMuted,
+                            modifier = Modifier.padding(start = 4.dp)
+                        )
+                    }
                 }
             }
 
-            // Auto-Surface Smart Time Chip Strip (appears automatically while typing when Pilih Baris is closed)
+            // Auto-Surface Smart Time Chip Strip (hidden in Zen Read mode)
             AnimatedVisibility(
-                visible = !showLinePicker && autoSmartSuggestions.isNotEmpty(),
+                visible = !isZenMode && !showLinePicker && autoSmartSuggestions.isNotEmpty(),
                 enter = expandVertically(tween(220, easing = FastOutSlowInEasing)) + fadeIn(tween(220)),
                 exit = shrinkVertically(tween(180)) + fadeOut(tween(150))
             ) {
@@ -559,7 +571,7 @@ fun NoteEditorScreen(
                 }
                 BasicTextField(
                     value = bodyField,
-                    onValueChange = { bodyField = it },
+                    onValueChange = ::handleBodyValueChange,
                     textStyle = PopTheme.typography.noteBody.copy(color = colors.textPrimary),
                     cursorBrush = SolidColor(colors.accent),
                     modifier = Modifier
@@ -594,9 +606,9 @@ fun NoteEditorScreen(
                 }
             }
 
-            // Animated Line-Level Reminder Picker ("Pilih Baris" — includes interactive checklist toggles)
+            // Animated Line-Level Reminder Picker ("Pilih Baris" — hidden in Zen Read mode)
             AnimatedVisibility(
-                visible = showLinePicker,
+                visible = !isZenMode && showLinePicker,
                 enter = expandVertically(tween(240)) + fadeIn(tween(220)),
                 exit = shrinkVertically(tween(200)) + fadeOut(tween(160))
             ) {
@@ -625,9 +637,9 @@ fun NoteEditorScreen(
                 }
             }
 
-            // Animated Attached Reminders Section
+            // Animated Attached Reminders Section (hidden in Zen Read mode)
             AnimatedVisibility(
-                visible = attachedReminders.isNotEmpty(),
+                visible = !isZenMode && attachedReminders.isNotEmpty(),
                 enter = expandVertically(tween(240)) + fadeIn(tween(220)),
                 exit = shrinkVertically(tween(200)) + fadeOut(tween(160))
             ) {
@@ -893,7 +905,10 @@ private fun EditorAttachedReminderCard(
                         lineSnippet = reminder.lineSnippet,
                         initialTitle = reminder.title,
                         initialTriggerAtMillis = reminder.triggerAtMillis,
-                        initialRepeatRule = repeatRule
+                        initialRepeatRule = repeatRule,
+                        initialNagEvery5Min = reminder.nagEvery5Min,
+                        initialIsPriority = reminder.isPriority,
+                        initialPrioritySpamLeadMinutes = reminder.prioritySpamLeadMinutes
                     )
                 )
             }

@@ -1,9 +1,14 @@
 package com.pop.notes.ui.screens
 
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -52,6 +57,7 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.pop.notes.R
 import com.pop.notes.data.local.NoteWithReminders
+import com.pop.notes.data.model.ReminderPriorityPolicy
 import com.pop.notes.data.model.RepeatRule
 import com.pop.notes.ui.components.PopBadge
 import com.pop.notes.ui.components.PopButton
@@ -79,6 +85,9 @@ data class ReminderDraftTarget(
     val initialTitle: String = "",
     val initialTriggerAtMillis: Long? = null,
     val initialRepeatRule: RepeatRule = RepeatRule.NONE,
+    val initialNagEvery5Min: Boolean = false,
+    val initialIsPriority: Boolean = false,
+    val initialPrioritySpamLeadMinutes: Int = ReminderPriorityPolicy.DEFAULT_LEAD_MINUTES,
     val smartSuggestionLabel: String? = null
 )
 
@@ -96,7 +105,10 @@ fun ReminderEditorDialog(
         lineSnippet: String?,
         title: String,
         triggerAtMillis: Long,
-        repeatRule: RepeatRule
+        repeatRule: RepeatRule,
+        nagEvery5Min: Boolean,
+        isPriority: Boolean,
+        prioritySpamLeadMinutes: Int
     ) -> Unit,
     onDelete: ((Long, Rect?) -> Unit)? = null
 ) {
@@ -122,6 +134,9 @@ fun ReminderEditorDialog(
     var selectedDate by remember(target) { mutableStateOf(defaultDateTime.toLocalDate()) }
     var selectedTime by remember(target) { mutableStateOf(defaultDateTime.toLocalTime().withSecond(0).withNano(0)) }
     var selectedRepeat by remember(target) { mutableStateOf(target.initialRepeatRule) }
+    var nagEvery5Min by remember(target) { mutableStateOf(target.initialNagEvery5Min) }
+    var isPriority by remember(target) { mutableStateOf(target.initialIsPriority) }
+    var priorityLeadMinutes by remember(target) { mutableIntStateOf(target.initialPrioritySpamLeadMinutes) }
     var selectedPresetIndex by remember(target) { mutableStateOf<Int?>(null) }
 
     var showDatePicker by remember { mutableStateOf(false) }
@@ -392,7 +407,149 @@ fun ReminderEditorDialog(
                 }
             }
 
-            Spacer(modifier = Modifier.height(26.dp))
+            Spacer(modifier = Modifier.height(16.dp))
+
+            // High-Priority Toggle (Danger Red Editorial Accent + 1x/min Spam Lead Time)
+            val priorityBg by animateColorAsState(
+                targetValue = if (isPriority) colors.dangerContainer else colors.surface,
+                animationSpec = tween(PopMotion.microMs),
+                label = "priority_toggle_bg"
+            )
+            val priorityBorder by animateColorAsState(
+                targetValue = if (isPriority) colors.danger else colors.borderHairline,
+                animationSpec = tween(PopMotion.microMs),
+                label = "priority_toggle_border"
+            )
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(priorityBg, RoundedCornerShape(PopTheme.radii.sharp))
+                    .border(1.dp, priorityBorder, RoundedCornerShape(PopTheme.radii.sharp))
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null,
+                            onClick = { isPriority = !isPriority }
+                        ),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Text(
+                        text = if (isPriority) "[!]" else "[ ]",
+                        style = PopTheme.typography.codeLine,
+                        color = if (isPriority) colors.danger else colors.textMuted
+                    )
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Prioritas Tinggi",
+                            style = PopTheme.typography.buttonLabel,
+                            color = if (isPriority) colors.danger else colors.textSecondary
+                        )
+                        Spacer(modifier = Modifier.height(2.dp))
+                        Text(
+                            text = "Notif tiap 1 menit hingga Selesai",
+                            style = PopTheme.typography.caption,
+                            color = if (isPriority) colors.textSecondary else colors.textMuted
+                        )
+                    }
+                }
+
+                AnimatedVisibility(
+                    visible = isPriority,
+                    enter = expandVertically(tween(180)) + fadeIn(tween(180)),
+                    exit = shrinkVertically(tween(150)) + fadeOut(tween(120))
+                ) {
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(
+                            text = "Mulai ingatkan sebelum jadwal:",
+                            style = PopTheme.typography.caption,
+                            color = colors.textSecondary
+                        )
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            ReminderPriorityPolicy.LEAD_TIME_OPTIONS_MINUTES.forEach { leadMin ->
+                                val selected = priorityLeadMinutes == leadMin
+                                val chipBg = if (selected) colors.danger else colors.surface
+                                val chipText = if (selected) colors.onAccent else colors.textSecondary
+                                val chipBorder = if (selected) colors.danger else colors.borderStrong
+                                Box(
+                                    modifier = Modifier
+                                        .background(chipBg, RoundedCornerShape(PopTheme.radii.sharp))
+                                        .border(1.dp, chipBorder, RoundedCornerShape(PopTheme.radii.sharp))
+                                        .clickable(
+                                            interactionSource = remember { MutableInteractionSource() },
+                                            indication = null,
+                                            onClick = { priorityLeadMinutes = leadMin }
+                                        )
+                                        .padding(horizontal = 10.dp, vertical = 6.dp)
+                                ) {
+                                    Text(
+                                        text = ReminderPriorityPolicy.formatLeadOptionLabel(leadMin),
+                                        style = PopTheme.typography.badge,
+                                        color = chipText
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            Spacer(modifier = Modifier.height(10.dp))
+
+            // 5-Minute Nagging Reminder Toggle (Editorial Monochrome ASCII)
+            val nagBg by animateColorAsState(
+                targetValue = if (nagEvery5Min) colors.surfaceElevated else colors.surface,
+                animationSpec = tween(PopMotion.microMs),
+                label = "nag_toggle_bg"
+            )
+            val nagBorder by animateColorAsState(
+                targetValue = if (nagEvery5Min) colors.borderStrong else colors.borderHairline,
+                animationSpec = tween(PopMotion.microMs),
+                label = "nag_toggle_border"
+            )
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(nagBg, RoundedCornerShape(PopTheme.radii.sharp))
+                    .border(1.dp, nagBorder, RoundedCornerShape(PopTheme.radii.sharp))
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                        onClick = { nagEvery5Min = !nagEvery5Min }
+                    )
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Text(
+                    text = if (nagEvery5Min) "[✓]" else "[ ]",
+                    style = PopTheme.typography.codeLine,
+                    color = if (nagEvery5Min) colors.textPrimary else colors.textMuted
+                )
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Ingatkan ulang tiap 5 menit",
+                        style = PopTheme.typography.buttonLabel,
+                        color = if (nagEvery5Min) colors.textPrimary else colors.textSecondary
+                    )
+                    Spacer(modifier = Modifier.height(2.dp))
+                    Text(
+                        text = "Berulang hingga Selesai atau pindah hari",
+                        style = PopTheme.typography.caption,
+                        color = colors.textMuted
+                    )
+                }
+            }
+
+            Spacer(modifier = Modifier.height(24.dp))
             PopDivider()
             Spacer(modifier = Modifier.height(PopTheme.spacing.lg))
 
@@ -450,7 +607,10 @@ fun ReminderEditorDialog(
                                 target.lineSnippet,
                                 trimmedTitle,
                                 triggerMillis,
-                                selectedRepeat
+                                selectedRepeat,
+                                nagEvery5Min,
+                                isPriority,
+                                priorityLeadMinutes
                             )
                         }
                     }

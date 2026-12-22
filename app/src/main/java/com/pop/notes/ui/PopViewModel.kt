@@ -7,6 +7,7 @@ import com.pop.notes.data.local.NoteWithReminders
 import com.pop.notes.data.local.ReminderWithNote
 import com.pop.notes.data.model.ReminderStatus
 import com.pop.notes.data.model.RepeatRule
+import com.pop.notes.data.model.WeeklyFocusRecap
 import com.pop.notes.data.preferences.ThemePreferences
 import com.pop.notes.data.repository.PopRepository
 import com.pop.notes.ui.util.PopDateFormatters
@@ -57,6 +58,7 @@ data class PopUiState(
     val dueTodayReminders: List<ReminderWithNote> = emptyList(),
     val upcomingReminders: List<ReminderWithNote> = emptyList(),
     val completedReminders: List<ReminderWithNote> = emptyList(),
+    val weeklyFocusRecap: WeeklyFocusRecap = WeeklyFocusRecap(),
     val pinnedNotes: List<NoteWithReminders> = emptyList(),
     val unpinnedNotes: List<NoteWithReminders> = emptyList(),
     val allNotesForPicker: List<NoteWithReminders> = emptyList(),
@@ -153,6 +155,11 @@ class PopViewModel(
 
         val pinned = visibleNotes.filter { it.note.isPinned && !filter.showArchived }
         val unpinned = visibleNotes.filter { !it.note.isPinned || filter.showArchived }
+        val priorityComparator = compareByDescending<ReminderWithNote> { it.reminder.isPriority }
+            .thenBy { it.reminder.triggerAtMillis }
+        val weeklyRecap = WeeklyFocusRecap.compute(
+            reminders = reminders.map { it.reminder }
+        )
 
         PopUiState(
             isLoading = false,
@@ -163,11 +170,12 @@ class PopViewModel(
             noteSearchQuery = filter.noteQuery,
             showArchivedNotes = filter.showArchived,
             totalReminderCount = reminders.size,
-            overdueReminders = overdue,
-            todayReminders = todayList,
-            dueTodayReminders = dueToday,
-            upcomingReminders = upcoming,
+            overdueReminders = overdue.sortedWith(priorityComparator),
+            todayReminders = todayList.sortedWith(priorityComparator),
+            dueTodayReminders = dueToday.sortedWith(priorityComparator),
+            upcomingReminders = upcoming.sortedWith(priorityComparator),
             completedReminders = completed.sortedByDescending { it.reminder.updatedAt },
+            weeklyFocusRecap = weeklyRecap,
             pinnedNotes = pinned,
             unpinnedNotes = unpinned,
             allNotesForPicker = allActiveNotes,
@@ -300,6 +308,9 @@ class PopViewModel(
         title: String,
         triggerAtMillis: Long,
         repeatRule: RepeatRule,
+        nagEvery5Min: Boolean = false,
+        isPriority: Boolean = false,
+        prioritySpamLeadMinutes: Int = 180,
         onSaved: () -> Unit = {}
     ) {
         viewModelScope.launch {
@@ -321,7 +332,10 @@ class PopViewModel(
                     lineSnippet = lineSnippet,
                     title = title,
                     triggerAtMillis = triggerAtMillis,
-                    repeatRule = repeatRule
+                    repeatRule = repeatRule,
+                    nagEvery5Min = nagEvery5Min,
+                    isPriority = isPriority,
+                    prioritySpamLeadMinutes = prioritySpamLeadMinutes
                 )
             }.onSuccess {
                 val whenLabel = PopDateFormatters.formatRelativeDateTime(triggerAtMillis)
@@ -417,28 +431,6 @@ class PopViewModel(
             }.onFailure {
                 postFeedback("Gagal membersihkan pengingat selesai", isError = true)
             }
-        }
-    }
-
-    suspend fun buildBackupJson(): String = repository.exportBackupJson()
-
-    fun restoreBackupJson(rawJson: String) {
-        viewModelScope.launch {
-            repository.restoreBackupJson(rawJson)
-                .onSuccess { result ->
-                    val message = if (result.restoredNotes == 0 && result.restoredReminders == 0) {
-                        "Semua data backup sudah ada"
-                    } else {
-                        "Dipulihkan: ${result.restoredNotes} catatan, ${result.restoredReminders} pengingat"
-                    }
-                    postFeedback(message)
-                }
-                .onFailure { error ->
-                    postFeedback(
-                        error.message ?: "File backup tidak valid atau rusak",
-                        isError = true
-                    )
-                }
         }
     }
 

@@ -7,6 +7,7 @@ import android.content.Intent
 import android.os.Build
 import androidx.core.content.getSystemService
 import com.pop.notes.data.local.ReminderEntity
+import com.pop.notes.data.model.ReminderPriorityPolicy
 import com.pop.notes.data.model.ReminderStatus
 
 class ReminderScheduler(private val context: Context) {
@@ -29,9 +30,39 @@ class ReminderScheduler(private val context: Context) {
             cancel(reminder.id)
             return
         }
+        val triggerAt = if (reminder.isPriority && status == ReminderStatus.PENDING) {
+            ReminderPriorityPolicy.computeInitialTriggerMillis(
+                scheduledTriggerMillis = reminder.triggerAtMillis,
+                isPriority = true,
+                prioritySpamLeadMinutes = reminder.prioritySpamLeadMinutes,
+                nowMillis = System.currentTimeMillis()
+            )
+        } else {
+            reminder.triggerAtMillis
+        }
+        scheduleAt(reminder.id, triggerAt)
+    }
+
+    /**
+     * Schedules a 5-minute nagging follow-up using the same PendingIntent request code,
+     * so marking the reminder DONE, snoozing, or deleting automatically cancels it.
+     */
+    fun scheduleNagFollowUp(reminderId: Long, nextTriggerAtMillis: Long) {
+        scheduleAt(reminderId, nextTriggerAtMillis)
+    }
+
+    /**
+     * Schedules a 1-minute priority spam follow-up using the same PendingIntent request code,
+     * so marking DONE or deleting immediately cancels the next spam trigger.
+     */
+    fun schedulePrioritySpamFollowUp(reminderId: Long, nextTriggerAtMillis: Long) {
+        scheduleAt(reminderId, nextTriggerAtMillis)
+    }
+
+    private fun scheduleAt(reminderId: Long, triggerAtMillis: Long) {
         val manager = alarmManager ?: return
-        val pendingIntent = buildAlarmPendingIntent(reminder.id)
-        val triggerAt = reminder.triggerAtMillis.coerceAtLeast(System.currentTimeMillis() + 1_000L)
+        val pendingIntent = buildAlarmPendingIntent(reminderId)
+        val triggerAt = triggerAtMillis.coerceAtLeast(System.currentTimeMillis() + 1_000L)
 
         try {
             if (canScheduleExactAlarms()) {

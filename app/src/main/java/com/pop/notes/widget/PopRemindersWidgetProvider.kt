@@ -98,6 +98,7 @@ class PopRemindersWidgetProvider : AppWidgetProvider() {
             val colorMuted = ContextCompat.getColor(context, R.color.pop_widget_text_muted)
             val colorOverdue = ContextCompat.getColor(context, R.color.pop_widget_status_overdue)
             val colorSnoozed = ContextCompat.getColor(context, R.color.pop_widget_status_snoozed)
+            val colorDanger = ContextCompat.getColor(context, R.color.pop_widget_danger)
 
             rowSpecs.forEachIndexed { idx, spec ->
                 val item = reminders.getOrNull(idx)
@@ -108,14 +109,20 @@ class PopRemindersWidgetProvider : AppWidgetProvider() {
                     val isOverdue = item.triggerAtMillis < now
                     val isSnoozed = ReminderStatus.fromName(item.status) == ReminderStatus.SNOOZED
 
-                    val glyph = if (idx == 0 || isOverdue || item.lineIndex != null) "◈" else "·"
+                    val glyph = when {
+                        item.isPriority -> "!"
+                        idx == 0 || isOverdue || item.lineIndex != null -> "◈"
+                        else -> "·"
+                    }
                     val glyphColor = when {
+                        item.isPriority -> colorDanger
                         isOverdue -> colorOverdue
                         isSnoozed -> colorSnoozed
                         idx == 0 -> colorPrimary
                         else -> colorMuted
                     }
                     val timeColor = when {
+                        item.isPriority -> colorDanger
                         isOverdue -> colorOverdue
                         isSnoozed -> colorSnoozed
                         else -> colorSecondary

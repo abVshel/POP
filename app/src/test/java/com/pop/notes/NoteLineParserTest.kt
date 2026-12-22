@@ -151,4 +151,94 @@ class NoteLineParserTest {
         assertEquals(2 to 3, progress)
         assertNull(NoteLineParser.countChecklistProgress("Hanya teks biasa"))
     }
+
+    @Test
+    fun toggleChecklistAtCursorAddsOrRemovesPrefixOnCurrentLine() {
+        // Plain line -> adds "[ ] "
+        val added = NoteLineParser.toggleChecklistAtCursor("Beli kopi\nBayar listrik", cursorIndex = 4)
+        assertEquals("[ ] Beli kopi\nBayar listrik", added.text)
+        assertEquals(8, added.cursorIndex)
+
+        // Existing checklist line -> removes "[ ] "
+        val removed = NoteLineParser.toggleChecklistAtCursor(added.text, cursorIndex = 8)
+        assertEquals("Beli kopi\nBayar listrik", removed.text)
+        assertEquals(4, removed.cursorIndex)
+
+        // Empty checklist line "[ ] " -> becomes clean empty line
+        val clearedEmpty = NoteLineParser.toggleChecklistAtCursor("Judul\n[ ] ", cursorIndex = 10)
+        assertEquals("Judul\n", clearedEmpty.text)
+        assertEquals(6, clearedEmpty.cursorIndex)
+
+        // Checked line "[x] Selesai" -> removes "[x] "
+        val removedChecked = NoteLineParser.toggleChecklistAtCursor("[x] Selesai", cursorIndex = 6)
+        assertEquals("Selesai", removedChecked.text)
+        assertEquals(2, removedChecked.cursorIndex)
+    }
+
+    @Test
+    fun smartEnterAutoContinuesNonEmptyChecklistAndExitsEmptyChecklist() {
+        // Auto-continue: Enter after "[ ] beli susu" inserts "[ ] " on next line
+        val oldText = "[ ] beli susu"
+        val afterEnter = "[ ] beli susu\n"
+        val continued = NoteLineParser.applySmartChecklistTextChange(
+            oldText = oldText,
+            oldCursor = oldText.length,
+            newText = afterEnter,
+            newCursor = afterEnter.length
+        )
+        assertNotNull(continued)
+        assertEquals("[ ] beli susu\n[ ] ", continued!!.text)
+        assertEquals(continued.text.length, continued.cursorIndex)
+
+        // Auto-exit: Enter on empty "[ ] " removes prefix and exits checklist mode
+        val emptyOld = "[ ] beli susu\n[ ] "
+        val emptyAfterEnter = "[ ] beli susu\n[ ] \n"
+        val exited = NoteLineParser.applySmartChecklistTextChange(
+            oldText = emptyOld,
+            oldCursor = emptyOld.length,
+            newText = emptyAfterEnter,
+            newCursor = emptyAfterEnter.length
+        )
+        assertNotNull(exited)
+        assertEquals("[ ] beli susu\n", exited!!.text)
+        assertEquals(exited.text.length, exited.cursorIndex)
+    }
+
+    @Test
+    fun smartBackspaceRemovesEntireChecklistPrefixAtOnce() {
+        // Backspace right after "[ ] " on a line with text
+        val oldText = "Catatan\n[ ] beli susu"
+        val oldCursor = 12 // right after "[ ] "
+        val simulatedBackspace = oldText.removeRange(oldCursor - 1, oldCursor)
+        val result = NoteLineParser.applySmartChecklistTextChange(
+            oldText = oldText,
+            oldCursor = oldCursor,
+            newText = simulatedBackspace,
+            newCursor = oldCursor - 1
+        )
+        assertNotNull(result)
+        assertEquals("Catatan\nbeli susu", result!!.text)
+        assertEquals(8, result.cursorIndex)
+
+        // Backspace right after "[x] " on an empty checked line
+        val checkedOld = "[x] "
+        val checkedResult = NoteLineParser.applySmartChecklistTextChange(
+            oldText = checkedOld,
+            oldCursor = 4,
+            newText = "[x]",
+            newCursor = 3
+        )
+        assertNotNull(checkedResult)
+        assertEquals("", checkedResult!!.text)
+        assertEquals(0, checkedResult.cursorIndex)
+
+        // Normal backspace in the middle of item text returns null (no special handling)
+        val normal = NoteLineParser.applySmartChecklistTextChange(
+            oldText = "[ ] beli",
+            oldCursor = 8,
+            newText = "[ ] bel",
+            newCursor = 7
+        )
+        assertNull(normal)
+    }
 }

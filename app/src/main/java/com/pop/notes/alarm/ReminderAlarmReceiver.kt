@@ -15,6 +15,8 @@ import com.pop.notes.PopApplication
 import com.pop.notes.R
 import com.pop.notes.alarm.ReminderScheduler.Companion.toRequestCode
 import com.pop.notes.data.model.NoteLineParser
+import com.pop.notes.data.model.ReminderNaggingPolicy
+import com.pop.notes.data.model.ReminderPriorityPolicy
 import com.pop.notes.data.model.ReminderStatus
 import com.pop.notes.data.model.RepeatRule
 import com.pop.notes.widget.PopRemindersWidgetProvider
@@ -48,15 +50,26 @@ class ReminderAlarmReceiver : BroadcastReceiver() {
                     if (!granted) return@launch
                 }
 
+                val now = System.currentTimeMillis()
                 val repeatRule = RepeatRule.fromName(reminder.repeatRule)
                 val linePrefix = reminder.lineIndex?.let { "[${NoteLineParser.formatLineBadge(it)}] " }.orEmpty()
-                val title = "$linePrefix${reminder.title}"
+                val title = if (reminder.isPriority) {
+                    val countdown = ReminderPriorityPolicy.formatCountdownLabel(reminder.triggerAtMillis, now)
+                    "! $linePrefix${reminder.title} · $countdown"
+                } else {
+                    "$linePrefix${reminder.title}"
+                }
                 val noteTitle = record.note.title.ifBlank { "Catatan tanpa judul" }
                 val contentText = buildString {
                     append(noteTitle)
                     if (repeatRule != RepeatRule.NONE) {
                         append("  ·  ")
                         append(repeatRule.displayLabel)
+                    }
+                    if (reminder.isPriority) {
+                        append("  ·  Prioritas 1m")
+                    } else if (reminder.nagEvery5Min) {
+                        append("  ·  Tiap 5m")
                     }
                 }
 
@@ -138,6 +151,40 @@ class ReminderAlarmReceiver : BroadcastReceiver() {
                     reminderId.toRequestCode(),
                     notification
                 )
+
+                // Handle 1-minute priority spam follow-up (takes precedence over 5-minute nag)
+                if (reminder.isPriority) {
+                    val nextSpamMillis = ReminderPriorityPolicy.computeNextSpamTriggerMillis(
+                        scheduledTriggerMillis = reminder.triggerAtMillis,
+                        isPriority = true,
+                        status = status,
+                        nowMillis = now
+                    )
+                    if (nextSpamMillis != null) {
+                        app.container.scheduler.schedulePrioritySpamFollowUp(reminder.id, nextSpamMillis)
+                    } else {
+                        app.container.scheduler.cancel(reminder.id)
+                        if (repeatRule != RepeatRule.NONE) {
+                            app.container.repository.advanceRepeatingReminderAfterDayRollover(reminder.id, now)
+                        }
+                    }
+                } else if (reminder.nagEvery5Min) {
+                    val nextNagMillis = ReminderNaggingPolicy.computeNextNagTriggerMillis(
+                        scheduledTriggerMillis = reminder.triggerAtMillis,
+                        nagEvery5Min = true,
+                        status = status,
+                        nowMillis = now
+                    )
+                    if (nextNagMillis != null) {
+                        app.container.scheduler.scheduleNagFollowUp(reminder.id, nextNagMillis)
+                    } else {
+                        app.container.scheduler.cancel(reminder.id)
+                        if (repeatRule != RepeatRule.NONE) {
+                            app.container.repository.advanceRepeatingReminderAfterDayRollover(reminder.id, now)
+                        }
+                    }
+                }
+
                 PopRemindersWidgetProvider.requestRefresh(context)
             } finally {
                 pendingResult.finish()

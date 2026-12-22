@@ -2,7 +2,13 @@ package com.pop.notes.ui.screens
 
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
@@ -11,6 +17,7 @@ import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
@@ -18,9 +25,11 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -32,6 +41,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -51,6 +61,7 @@ import com.pop.notes.data.local.ReminderWithNote
 import com.pop.notes.data.model.NoteLineParser
 import com.pop.notes.data.model.ReminderStatus
 import com.pop.notes.data.model.RepeatRule
+import com.pop.notes.data.model.WeeklyFocusRecap
 import com.pop.notes.ui.DashboardTab
 import com.pop.notes.ui.PopUiState
 import com.pop.notes.ui.ReminderFilter
@@ -87,7 +98,6 @@ fun DashboardScreen(
     onReminderSearchQueryChange: (String) -> Unit,
     onNoteSearchQueryChange: (String) -> Unit,
     onToggleArchivedView: (Boolean) -> Unit,
-    onOpenBackupDialog: () -> Unit,
     onToggleTheme: () -> Unit,
     onRetry: () -> Unit,
     onOpenNote: (noteId: Long, highlightLineIndex: Int?) -> Unit,
@@ -140,7 +150,10 @@ fun DashboardScreen(
                 lineSnippet = item.reminder.lineSnippet,
                 initialTitle = item.reminder.title,
                 initialTriggerAtMillis = item.reminder.triggerAtMillis,
-                initialRepeatRule = RepeatRule.fromName(item.reminder.repeatRule)
+                initialRepeatRule = RepeatRule.fromName(item.reminder.repeatRule),
+                initialNagEvery5Min = item.reminder.nagEvery5Min,
+                initialIsPriority = item.reminder.isPriority,
+                initialPrioritySpamLeadMinutes = item.reminder.prioritySpamLeadMinutes
             )
         )
     }
@@ -159,12 +172,8 @@ fun DashboardScreen(
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
                         PopAsciiLogo(height = 24.dp)
-                        Spacer(modifier = Modifier.height(4.dp))
-                        Text(
-                            text = PopDateFormatters.formatMastheadDate(),
-                            style = PopTheme.typography.greeting,
-                            color = colors.textMuted
-                        )
+                        Spacer(modifier = Modifier.height(5.dp))
+                        PopHeaderAsciiOrnament()
                     }
                     PopIconButton(
                         iconRes = R.drawable.ic_pop_search,
@@ -185,12 +194,6 @@ fun DashboardScreen(
                                 }
                             }
                         }
-                    )
-                    Spacer(modifier = Modifier.width(PopTheme.spacing.xs))
-                    PopIconButton(
-                        iconRes = R.drawable.ic_pop_backup,
-                        contentDescription = "Data dan cadangan lokal",
-                        onClick = onOpenBackupDialog
                     )
                     Spacer(modifier = Modifier.width(PopTheme.spacing.xs))
                     PopIconButton(
@@ -463,6 +466,11 @@ fun DashboardScreen(
                             }
 
                             ReminderFilter.COMPLETED -> {
+                                if (state.reminderSearchQuery.isBlank()) {
+                                    item(key = "weekly_focus_recap") {
+                                        WeeklyFocusRecapCard(recap = state.weeklyFocusRecap)
+                                    }
+                                }
                                 if (state.completedReminders.isEmpty()) {
                                     item(key = "empty_reminders_completed") {
                                         if (state.reminderSearchQuery.isNotBlank()) {
@@ -725,8 +733,8 @@ private fun ReminderRowCard(
     )
 
     PopCard(
-        accented = isOverdue && !isDone,
-        showBrackets = isOverdue && !isDone,
+        accented = (isOverdue || reminder.isPriority) && !isDone,
+        showBrackets = (isOverdue || reminder.isPriority) && !isDone,
         onClick = { if (!isDisintegrating) onEdit() },
         onBoundsChanged = { cardBounds = it },
         modifier = Modifier.graphicsLayer {
@@ -735,13 +743,38 @@ private fun ReminderRowCard(
             scaleY = cardScale
         }
     ) {
-        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(IntrinsicSize.Min)
+        ) {
+            if (reminder.isPriority && !isDone) {
+                Box(
+                    modifier = Modifier
+                        .width(3.dp)
+                        .fillMaxHeight()
+                        .background(colors.danger)
+                )
+                Spacer(modifier = Modifier.width(10.dp))
+            }
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
             // Top Metadata Row
             FlowRow(
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                 verticalArrangement = Arrangement.spacedBy(6.dp),
                 itemVerticalAlignment = Alignment.CenterVertically
             ) {
+                if (reminder.isPriority && !isDone) {
+                    PopBadge(
+                        text = "! Prioritas",
+                        textColor = colors.danger,
+                        backgroundColor = colors.dangerContainer,
+                        borderColor = colors.danger.copy(alpha = 0.75f)
+                    )
+                }
                 PopBadge(
                     text = PopDateFormatters.formatRelativeDateTime(reminder.triggerAtMillis),
                     iconRes = R.drawable.ic_pop_bell,
@@ -776,6 +809,13 @@ private fun ReminderRowCard(
                     PopBadge(
                         text = repeatRule.shortBadge,
                         iconRes = R.drawable.ic_pop_repeat
+                    )
+                }
+                if (reminder.nagEvery5Min && !isDone) {
+                    PopBadge(
+                        text = "Tiap 5m",
+                        textColor = colors.textSecondary,
+                        borderColor = colors.borderStrong
                     )
                 }
             }
@@ -897,6 +937,101 @@ private fun ReminderRowCard(
                     )
                 }
             }
+        }
+        }
+    }
+}
+
+@Composable
+private fun PopHeaderAsciiOrnament(
+    modifier: Modifier = Modifier
+) {
+    val colors = PopTheme.colors
+    val infiniteTransition = rememberInfiniteTransition(label = "header_ascii_ornament")
+    val starAlpha by infiniteTransition.animateFloat(
+        initialValue = 0.35f,
+        targetValue = 0.95f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 3200, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "header_star_alpha"
+    )
+
+    Row(
+        modifier = modifier,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(
+            text = "┼  ·  ·  ",
+            style = PopTheme.typography.codeLine,
+            color = colors.textMuted
+        )
+        Text(
+            text = "✦",
+            style = PopTheme.typography.codeLine,
+            color = colors.textPrimary,
+            modifier = Modifier.graphicsLayer { alpha = starAlpha }
+        )
+        Text(
+            text = "  ·  ·  ┼",
+            style = PopTheme.typography.codeLine,
+            color = colors.textMuted
+        )
+    }
+}
+
+@Composable
+private fun WeeklyFocusRecapCard(
+    recap: WeeklyFocusRecap,
+    modifier: Modifier = Modifier
+) {
+    val colors = PopTheme.colors
+    val fillProgress = remember { Animatable(0f) }
+
+    LaunchedEffect(recap.filledBlocks, recap.percentage) {
+        fillProgress.snapTo(0f)
+        fillProgress.animateTo(
+            targetValue = 1f,
+            animationSpec = tween(durationMillis = 380, easing = FastOutSlowInEasing)
+        )
+    }
+
+    val animatedBlocks = (recap.filledBlocks * fillProgress.value).toInt()
+        .coerceIn(0, recap.filledBlocks)
+    val animatedPercent = (recap.percentage * fillProgress.value).toInt()
+        .coerceIn(0, recap.percentage)
+    val barString = "${WeeklyFocusRecap.buildAsciiBar(animatedBlocks)} $animatedPercent%"
+
+    PopCard(
+        modifier = modifier.fillMaxWidth()
+    ) {
+        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "Minggu ini",
+                    style = PopTheme.typography.sectionHeader,
+                    color = colors.textPrimary
+                )
+                if (recap.priorityCount > 0) {
+                    Text(
+                        text = "! ${recap.priorityCount} prioritas",
+                        style = PopTheme.typography.timestamp,
+                        color = colors.danger
+                    )
+                }
+            }
+            Text(
+                text = "$barString · ${recap.completedCount}/${recap.totalCount} selesai",
+                style = PopTheme.typography.codeLine,
+                color = colors.textSecondary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
         }
     }
 }

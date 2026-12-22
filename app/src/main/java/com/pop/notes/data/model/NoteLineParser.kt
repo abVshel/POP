@@ -12,6 +12,11 @@ data class ParsedNoteLine(
     val timeSuggestion: ParsedTimeSuggestion? = null
 )
 
+data class ChecklistEditResult(
+    val text: String,
+    val cursorIndex: Int
+)
+
 object NoteLineParser {
     private const val MAX_SNIPPET_LENGTH = 84
 
@@ -20,6 +25,9 @@ object NoteLineParser {
 
     // Preserves leading indentation and optional bullet when toggling "[ ]" <-> "[x]" in raw body.
     private val checklistToggleRegex = Regex("""^(\s*(?:[-*]\s+)?)\[([ xX])](\s*.*)$""")
+
+    // Captures leading indentation (group 1) and item text after "[ ] " / "[x] " / "[ ]" (group 2).
+    private val checklistPrefixEditRegex = Regex("""^(\s*)(?:[-*]\s+)?\[[ xX]] ?(.*)$""")
 
     /**
      * Splits note body into numbered non-empty lines suitable for attaching line-level reminders
@@ -98,6 +106,131 @@ object NoteLineParser {
             rawBody.endsWith("\n") -> "${rawBody}[ ] "
             else -> "$rawBody\n[ ] "
         }
+    }
+
+    /**
+     * Toggles checklist mode on the line containing [cursorIndex]:
+     * - Plain line -> adds `[ ] ` prefix (preserving indentation).
+     * - Existing checklist line (`[ ]`, `[ ] text`, `[x] text`) -> removes prefix cleanly.
+     */
+    fun toggleChecklistAtCursor(rawBody: String, cursorIndex: Int): ChecklistEditResult {
+        val clampedCursor = cursorIndex.coerceIn(0, rawBody.length)
+        val lineStart = findLineStart(rawBody, clampedCursor)
+        val lineEnd = findLineEnd(rawBody, clampedCursor)
+        val line = rawBody.substring(lineStart, lineEnd)
+
+        val match = checklistPrefixEditRegex.matchEntire(line)
+        return if (match != null) {
+            val indent = match.groupValues[1]
+            val rest = match.groupValues[2]
+            val removedLen = line.length - indent.length - rest.length
+            val rebuiltLine = indent + rest
+            val updatedText = rawBody.substring(0, lineStart) + rebuiltLine + rawBody.substring(lineEnd)
+            val relativeCursor = (clampedCursor - lineStart - removedLen).coerceAtLeast(indent.length)
+            ChecklistEditResult(
+                text = updatedText,
+                cursorIndex = (lineStart + relativeCursor).coerceIn(0, updatedText.length)
+            )
+        } else {
+            val indent = line.takeWhile { it == ' ' || it == '\t' }
+            val body = line.drop(indent.length)
+            val prefix = "[ ] "
+            val rebuiltLine = indent + prefix + body
+            val updatedText = rawBody.substring(0, lineStart) + rebuiltLine + rawBody.substring(lineEnd)
+            val indentEnd = lineStart + indent.length
+            val nextCursor = if (clampedCursor <= indentEnd) {
+                indentEnd + prefix.length
+            } else {
+                clampedCursor + prefix.length
+            }
+            ChecklistEditResult(
+                text = updatedText,
+                cursorIndex = nextCursor.coerceIn(0, updatedText.length)
+            )
+        }
+    }
+
+    /**
+     * Handles smart Enter (auto-continue / auto-exit) and smart Backspace (remove full checklist prefix)
+     * during single-character edits in the note editor.
+     * Returns null when the edit should be accepted verbatim without checklist transformation.
+     */
+    fun applySmartChecklistTextChange(
+        oldText: String,
+        oldCursor: Int,
+        newText: String,
+        newCursor: Int
+    ): ChecklistEditResult? {
+        if (oldCursor !in 0..oldText.length || newCursor !in 0..newText.length) return null
+
+        // Case 1: Single newline inserted (Enter key)
+        if (newText.length == oldText.length + 1 && newCursor > 0 && newText[newCursor - 1] == '\n') {
+            val insertPos = newCursor - 1
+            if (oldText == newText.removeRange(insertPos, insertPos + 1)) {
+                val lineStart = findLineStart(oldText, insertPos)
+                val lineEnd = findLineEnd(oldText, insertPos)
+                val currentLine = oldText.substring(lineStart, lineEnd)
+                val match = checklistPrefixEditRegex.matchEntire(currentLine) ?: return null
+
+                val indent = match.groupValues[1]
+                val itemText = match.groupValues[2]
+                val prefixEnd = lineStart + (currentLine.length - itemText.length)
+
+                // Empty checklist line ("[ ] " or "[ ]") -> auto-exit checklist mode
+                if (itemText.isBlank()) {
+                    val updatedText = oldText.substring(0, lineStart) + indent + oldText.substring(lineEnd)
+                    return ChecklistEditResult(
+                        text = updatedText,
+                        cursorIndex = (lineStart + indent.length).coerceIn(0, updatedText.length)
+                    )
+                }
+
+                // Non-empty checklist line -> auto-continue with "[ ] " on next line
+                if (insertPos >= prefixEnd) {
+                    val continuation = "$indent[ ] "
+                    val updatedText = newText.substring(0, newCursor) + continuation + newText.substring(newCursor)
+                    return ChecklistEditResult(
+                        text = updatedText,
+                        cursorIndex = (newCursor + continuation.length).coerceIn(0, updatedText.length)
+                    )
+                }
+            }
+        }
+
+        // Case 2: Single character deleted backwards (Backspace right after "[ ] " or "[x] " or "[ ]")
+        if (newText.length == oldText.length - 1 && oldCursor == newCursor + 1) {
+            if (newText == oldText.removeRange(newCursor, oldCursor)) {
+                val lineStart = findLineStart(oldText, oldCursor)
+                val lineEnd = findLineEnd(oldText, oldCursor)
+                val oldLine = oldText.substring(lineStart, lineEnd)
+                val match = checklistPrefixEditRegex.matchEntire(oldLine) ?: return null
+
+                val indent = match.groupValues[1]
+                val itemText = match.groupValues[2]
+                val prefixEnd = lineStart + (oldLine.length - itemText.length)
+
+                if (oldCursor == prefixEnd) {
+                    val updatedText = oldText.substring(0, lineStart) + indent + itemText + oldText.substring(lineEnd)
+                    return ChecklistEditResult(
+                        text = updatedText,
+                        cursorIndex = (lineStart + indent.length).coerceIn(0, updatedText.length)
+                    )
+                }
+            }
+        }
+
+        return null
+    }
+
+    private fun findLineStart(text: String, cursor: Int): Int {
+        if (cursor <= 0) return 0
+        val prevNewline = text.lastIndexOf('\n', cursor - 1)
+        return if (prevNewline < 0) 0 else prevNewline + 1
+    }
+
+    private fun findLineEnd(text: String, cursor: Int): Int {
+        val nextNewline = text.indexOf('\n', cursor)
+        return if (nextNewline < 0) text.length else nextNewline
     }
 
     /**

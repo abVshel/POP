@@ -33,6 +33,8 @@ data class PopColorPalette(
     val statusOverdue: Color,
     val statusDone: Color,
     val statusSnoozed: Color,
+    val danger: Color,
+    val dangerContainer: Color,
     val scrim: Color
 )
 
@@ -55,6 +57,8 @@ val PopDarkPalette = PopColorPalette(
     statusOverdue = Color(0xFFD98A7A),
     statusDone = Color(0xFF92A68E),
     statusSnoozed = Color(0xFFC8BE94),
+    danger = Color(0xFFE05252),
+    dangerContainer = Color(0xFF2B1C1C),
     scrim = Color(0xB80A0B0A)
 )
 
@@ -77,6 +81,8 @@ val PopLightPalette = PopColorPalette(
     statusOverdue = Color(0xFF9E4335),
     statusDone = Color(0xFF3F5E3B),
     statusSnoozed = Color(0xFF7A6930),
+    danger = Color(0xFFB83232),
+    dangerContainer = Color(0xFFEDDDDD),
     scrim = Color(0x88141514)
 )
 

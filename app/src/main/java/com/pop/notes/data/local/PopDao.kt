@@ -48,7 +48,7 @@ interface PopDao {
     @Query("SELECT * FROM reminders WHERE status IN ('PENDING', 'SNOOZED') ORDER BY triggerAtMillis ASC")
     suspend fun getActiveRemindersForScheduling(): List<ReminderEntity>
 
-    @Query("SELECT * FROM reminders WHERE status IN ('PENDING', 'SNOOZED') ORDER BY triggerAtMillis ASC LIMIT :limit")
+    @Query("SELECT * FROM reminders WHERE status IN ('PENDING', 'SNOOZED') ORDER BY isPriority DESC, triggerAtMillis ASC LIMIT :limit")
     suspend fun getUpcomingActiveReminders(limit: Int): List<ReminderEntity>
 
     @Query("SELECT * FROM reminders WHERE noteId = :noteId")
@@ -56,12 +56,6 @@ interface PopDao {
 
     @Query("SELECT * FROM notes WHERE id = :noteId LIMIT 1")
     suspend fun getNoteById(noteId: Long): NoteEntity?
-
-    @Query("SELECT * FROM notes ORDER BY id ASC")
-    suspend fun getAllNotes(): List<NoteEntity>
-
-    @Query("SELECT * FROM reminders ORDER BY id ASC")
-    suspend fun getAllReminders(): List<ReminderEntity>
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertNote(note: NoteEntity): Long

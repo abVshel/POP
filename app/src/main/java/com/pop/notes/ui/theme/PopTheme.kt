@@ -67,6 +67,8 @@ private fun rememberAnimatedPopColors(target: PopColorPalette): PopColorPalette 
     val statusOverdue by animateColorAsState(target.statusOverdue, spec, label = "pop_status_overdue")
     val statusDone by animateColorAsState(target.statusDone, spec, label = "pop_status_done")
     val statusSnoozed by animateColorAsState(target.statusSnoozed, spec, label = "pop_status_snoozed")
+    val danger by animateColorAsState(target.danger, spec, label = "pop_danger")
+    val dangerContainer by animateColorAsState(target.dangerContainer, spec, label = "pop_danger_container")
     val scrim by animateColorAsState(target.scrim, spec, label = "pop_scrim")
 
     return PopColorPalette(
@@ -88,6 +90,8 @@ private fun rememberAnimatedPopColors(target: PopColorPalette): PopColorPalette 
         statusOverdue = statusOverdue,
         statusDone = statusDone,
         statusSnoozed = statusSnoozed,
+        danger = danger,
+        dangerContainer = dangerContainer,
         scrim = scrim
     )
 }

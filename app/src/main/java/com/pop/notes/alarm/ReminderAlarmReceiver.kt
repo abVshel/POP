@@ -53,31 +53,47 @@ class ReminderAlarmReceiver : BroadcastReceiver() {
                 val now = System.currentTimeMillis()
                 val repeatRule = RepeatRule.fromName(reminder.repeatRule)
                 val linePrefix = reminder.lineIndex?.let { "[${NoteLineParser.formatLineBadge(it)}] " }.orEmpty()
+                val isStandaloneNote = record.note.isStandaloneReminder
                 val title = if (reminder.isPriority) {
-                    val countdown = ReminderPriorityPolicy.formatCountdownLabel(reminder.triggerAtMillis, now)
-                    "! $linePrefix${reminder.title} · $countdown"
+                    ReminderPriorityPolicy.formatNotificationTitle(
+                        reminderTitle = reminder.title,
+                        linePrefix = linePrefix,
+                        scheduledTriggerMillis = reminder.triggerAtMillis,
+                        nowMillis = now
+                    )
                 } else {
                     "$linePrefix${reminder.title}"
                 }
                 val noteTitle = record.note.title.ifBlank { "Catatan tanpa judul" }
-                val contentText = buildString {
-                    append(noteTitle)
-                    if (repeatRule != RepeatRule.NONE) {
-                        append("  ·  ")
-                        append(repeatRule.displayLabel)
-                    }
-                    if (reminder.isPriority) {
-                        append("  ·  Prioritas 1m")
-                    } else if (reminder.nagEvery5Min) {
-                        append("  ·  Tiap 5m")
+                val contentText = if (reminder.isPriority) {
+                    ReminderPriorityPolicy.formatPriorityNotificationBody(
+                        reminderTitle = reminder.title,
+                        noteTitle = record.note.title,
+                        lineSnippet = reminder.lineSnippet,
+                        isStandaloneNote = isStandaloneNote
+                    )
+                } else {
+                    buildString {
+                        append(if (isStandaloneNote) reminder.title else noteTitle)
+                        if (repeatRule != RepeatRule.NONE) {
+                            append("  ·  ")
+                            append(repeatRule.displayLabel)
+                        }
+                        if (reminder.nagEvery5Min) {
+                            append("  ·  Tiap 5m")
+                        }
                     }
                 }
 
                 val openIntent = Intent(context, MainActivity::class.java).apply {
                     flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
-                    putExtra(ReminderScheduler.EXTRA_NOTE_ID, reminder.noteId)
-                    if (reminder.lineIndex != null) {
-                        putExtra(ReminderScheduler.EXTRA_LINE_INDEX, reminder.lineIndex)
+                    if (isStandaloneNote) {
+                        putExtra(PopRemindersWidgetProvider.EXTRA_OPEN_TAB, PopRemindersWidgetProvider.TAB_REMINDERS)
+                    } else {
+                        putExtra(ReminderScheduler.EXTRA_NOTE_ID, reminder.noteId)
+                        if (reminder.lineIndex != null) {
+                            putExtra(ReminderScheduler.EXTRA_LINE_INDEX, reminder.lineIndex)
+                        }
                     }
                 }
                 val contentPendingIntent = PendingIntent.getActivity(
@@ -133,6 +149,7 @@ class ReminderAlarmReceiver : BroadcastReceiver() {
                     )
                     .setPriority(NotificationCompat.PRIORITY_HIGH)
                     .setCategory(NotificationCompat.CATEGORY_REMINDER)
+                    .setOnlyAlertOnce(!reminder.isPriority)
                     .setAutoCancel(true)
                     .setContentIntent(contentPendingIntent)
                     .addAction(

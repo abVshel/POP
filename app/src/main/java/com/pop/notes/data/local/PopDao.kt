@@ -16,6 +16,7 @@ interface PopDao {
         """
         SELECT * FROM notes
         WHERE isArchived = 0
+          AND isStandaloneReminder = 0
           AND (:query = '' OR title LIKE '%' || :query || '%' OR content LIKE '%' || :query || '%')
         ORDER BY isPinned DESC, updatedAt DESC
         """
@@ -27,6 +28,7 @@ interface PopDao {
         """
         SELECT * FROM notes
         WHERE isArchived = 1
+          AND isStandaloneReminder = 0
           AND (:query = '' OR title LIKE '%' || :query || '%' OR content LIKE '%' || :query || '%')
         ORDER BY updatedAt DESC
         """

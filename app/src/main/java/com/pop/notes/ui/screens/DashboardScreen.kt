@@ -55,6 +55,7 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.pop.notes.R
 import com.pop.notes.data.local.NoteWithReminders
 import com.pop.notes.data.local.ReminderWithNote
@@ -84,6 +85,7 @@ import com.pop.notes.ui.theme.PopTheme
 import com.pop.notes.ui.util.PopDateFormatters
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import java.time.LocalTime
 
 @Composable
 fun DashboardScreen(
@@ -170,10 +172,13 @@ fun DashboardScreen(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Column(modifier = Modifier.weight(1f)) {
+                    Row(
+                        modifier = Modifier.weight(1f),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
                         PopAsciiLogo(height = 24.dp)
-                        Spacer(modifier = Modifier.height(5.dp))
-                        PopHeaderAsciiOrnament()
+                        Spacer(modifier = Modifier.width(12.dp))
+                        PopHeaderAsciiClock(modifier = Modifier.padding(top = 2.dp))
                     }
                     PopIconButton(
                         iconRes = R.drawable.ic_pop_search,
@@ -831,35 +836,37 @@ private fun ReminderRowCard(
                 overflow = TextOverflow.Ellipsis
             )
 
-            // Linked Note Jump Chip
-            Row(
-                modifier = Modifier
-                    .clickable(
-                        interactionSource = remember { MutableInteractionSource() },
-                        indication = null
-                    ) { if (!isDisintegrating) onOpenNote() }
-                    .padding(vertical = 1.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    text = if (reminder.lineIndex != null) "◈" else "·",
-                    style = PopTheme.typography.codeLine,
-                    color = colors.textMuted
-                )
-                Spacer(modifier = Modifier.width(6.dp))
-                Text(
-                    text = item.note.title.ifBlank { "Catatan tanpa judul" },
-                    style = PopTheme.typography.caption,
-                    color = colors.textSecondary,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                if (reminder.lineIndex != null) {
+            // Linked Note Jump Chip (only for reminders attached to an actual Note, hidden for standalone reminders)
+            if (!item.note.isStandaloneReminder) {
+                Row(
+                    modifier = Modifier
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null
+                        ) { if (!isDisintegrating) onOpenNote() }
+                        .padding(vertical = 1.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
                     Text(
-                        text = " · Baris",
-                        style = PopTheme.typography.caption,
+                        text = if (reminder.lineIndex != null) "◈" else "·",
+                        style = PopTheme.typography.codeLine,
                         color = colors.textMuted
                     )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        text = item.note.title.ifBlank { "Catatan tanpa judul" },
+                        style = PopTheme.typography.caption,
+                        color = colors.textSecondary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    if (reminder.lineIndex != null) {
+                        Text(
+                            text = " · Baris",
+                            style = PopTheme.typography.caption,
+                            color = colors.textMuted
+                        )
+                    }
                 }
             }
 
@@ -943,40 +950,64 @@ private fun ReminderRowCard(
 }
 
 @Composable
-private fun PopHeaderAsciiOrnament(
+private fun PopHeaderAsciiClock(
     modifier: Modifier = Modifier
 ) {
     val colors = PopTheme.colors
-    val infiniteTransition = rememberInfiniteTransition(label = "header_ascii_ornament")
-    val starAlpha by infiniteTransition.animateFloat(
-        initialValue = 0.35f,
+    var currentTime by remember { mutableStateOf(LocalTime.now()) }
+
+    LaunchedEffect(Unit) {
+        while (true) {
+            val now = LocalTime.now()
+            currentTime = now
+            val millisToNextMinute = ((60 - now.second) * 1000L - now.nano / 1_000_000L)
+                .coerceIn(250L, 60_000L)
+            delay(millisToNextMinute)
+        }
+    }
+
+    val infiniteTransition = rememberInfiniteTransition(label = "header_ascii_clock")
+    val colonAlpha by infiniteTransition.animateFloat(
+        initialValue = 0.25f,
         targetValue = 0.95f,
         animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 3200, easing = FastOutSlowInEasing),
+            animation = tween(durationMillis = 1000, easing = FastOutSlowInEasing),
             repeatMode = RepeatMode.Reverse
         ),
-        label = "header_star_alpha"
+        label = "header_clock_colon_alpha"
     )
+
+    val baseCodeLine = PopTheme.typography.codeLine
+    val clockStyle = remember(baseCodeLine) {
+        baseCodeLine.copy(letterSpacing = 1.5.sp)
+    }
+    val hourText = currentTime.hour.toString().padStart(2, '0')
+    val minuteText = currentTime.minute.toString().padStart(2, '0')
 
     Row(
         modifier = modifier,
         verticalAlignment = Alignment.CenterVertically
     ) {
         Text(
-            text = "┼  ·  ·  ",
-            style = PopTheme.typography.codeLine,
-            color = colors.textMuted
+            text = hourText,
+            style = clockStyle,
+            color = colors.textMuted,
+            maxLines = 1
         )
         Text(
-            text = "✦",
-            style = PopTheme.typography.codeLine,
-            color = colors.textPrimary,
-            modifier = Modifier.graphicsLayer { alpha = starAlpha }
+            text = ":",
+            style = clockStyle,
+            color = colors.textMuted,
+            maxLines = 1,
+            modifier = Modifier
+                .padding(horizontal = 1.dp)
+                .graphicsLayer { alpha = colonAlpha }
         )
         Text(
-            text = "  ·  ·  ┼",
-            style = PopTheme.typography.codeLine,
-            color = colors.textMuted
+            text = minuteText,
+            style = clockStyle,
+            color = colors.textMuted,
+            maxLines = 1
         )
     }
 }

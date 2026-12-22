@@ -36,10 +36,14 @@ class PopRemindersWidgetProvider : AppWidgetProvider() {
 
         CoroutineScope(Dispatchers.IO).launch {
             try {
-                val upcoming = PopDatabase.getInstance(appContext)
-                    .popDao()
-                    .getUpcomingActiveReminders(limit = MAX_WIDGET_ROWS)
-                val views = buildRemoteViews(appContext, upcoming)
+                val dao = PopDatabase.getInstance(appContext).popDao()
+                val upcoming = dao.getUpcomingActiveReminders(limit = MAX_WIDGET_ROWS)
+                val standaloneNoteIds = upcoming
+                    .mapNotNull { dao.getNoteById(it.noteId) }
+                    .filter { it.isStandaloneReminder }
+                    .map { it.id }
+                    .toSet()
+                val views = buildRemoteViews(appContext, upcoming, standaloneNoteIds)
                 appWidgetIds.forEach { widgetId ->
                     appWidgetManager.updateAppWidget(widgetId, views)
                 }
@@ -51,7 +55,8 @@ class PopRemindersWidgetProvider : AppWidgetProvider() {
 
     private fun buildRemoteViews(
         context: Context,
-        reminders: List<ReminderEntity>
+        reminders: List<ReminderEntity>,
+        standaloneNoteIds: Set<Long>
     ): RemoteViews {
         val views = RemoteViews(context.packageName, R.layout.widget_pop_reminders)
         val now = System.currentTimeMillis()
@@ -139,6 +144,7 @@ class PopRemindersWidgetProvider : AppWidgetProvider() {
                         createOpenNoteOrRemindersPendingIntent(
                             context = context,
                             reminder = item,
+                            isStandalone = item.noteId in standaloneNoteIds,
                             requestCode = 40_100 + idx
                         )
                     )
@@ -201,11 +207,12 @@ class PopRemindersWidgetProvider : AppWidgetProvider() {
     private fun createOpenNoteOrRemindersPendingIntent(
         context: Context,
         reminder: ReminderEntity,
+        isStandalone: Boolean,
         requestCode: Int
     ): PendingIntent {
         val intent = Intent(context, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
-            if (reminder.noteId > 0L) {
+            if (!isStandalone && reminder.noteId > 0L) {
                 putExtra(ReminderScheduler.EXTRA_NOTE_ID, reminder.noteId)
                 if (reminder.lineIndex != null) {
                     putExtra(ReminderScheduler.EXTRA_LINE_INDEX, reminder.lineIndex)

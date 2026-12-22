@@ -11,6 +11,7 @@ data class NoteEntity(
     val content: String,
     val isPinned: Boolean = false,
     val isArchived: Boolean = false,
+    val isStandaloneReminder: Boolean = false,
     val createdAt: Long = System.currentTimeMillis(),
     val updatedAt: Long = System.currentTimeMillis()
 )

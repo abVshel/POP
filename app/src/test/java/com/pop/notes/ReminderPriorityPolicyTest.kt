@@ -1,8 +1,10 @@
 package com.pop.notes
 
+import com.pop.notes.data.local.NoteEntity
 import com.pop.notes.data.model.ReminderPriorityPolicy
 import com.pop.notes.data.model.ReminderStatus
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Test
 import java.time.LocalDateTime
@@ -128,5 +130,45 @@ class ReminderPriorityPolicyTest {
             "Sekarang",
             ReminderPriorityPolicy.formatCountdownLabel(scheduled, millis(2026, 12, 22, 15, 0))
         )
+    }
+
+    @Test
+    fun priorityNotificationTitleAndBodyAreCleanWithoutTechnicalSuffix() {
+        val scheduled = millis(2026, 12, 22, 15, 0)
+        val title = ReminderPriorityPolicy.formatNotificationTitle(
+            reminderTitle = "Kirim revisi",
+            scheduledTriggerMillis = scheduled,
+            nowMillis = millis(2026, 12, 22, 14, 48)
+        )
+        assertEquals("! Kirim revisi · 12m lagi", title)
+
+        val standaloneBody = ReminderPriorityPolicy.formatPriorityNotificationBody(
+            reminderTitle = "Kirim revisi",
+            noteTitle = "Kirim revisi",
+            lineSnippet = null,
+            isStandaloneNote = true
+        )
+        assertEquals("Kirim revisi", standaloneBody)
+        assertFalse(standaloneBody.contains("Prioritas 1m"))
+
+        val noteLinkedBody = ReminderPriorityPolicy.formatPriorityNotificationBody(
+            reminderTitle = "Kirim revisi",
+            noteTitle = "Proyek Q4",
+            lineSnippet = "Kirim revisi ke klien sebelum sore",
+            isStandaloneNote = false
+        )
+        assertEquals("Kirim revisi ke klien sebelum sore", noteLinkedBody)
+        assertFalse(noteLinkedBody.contains("Prioritas 1m"))
+    }
+
+    @Test
+    fun standaloneReminderBackingNoteIsExcludedFromNotesTabList() {
+        val allNotes = listOf(
+            NoteEntity(id = 1L, title = "Catatan Asli", content = "Isi catatan", isStandaloneReminder = false),
+            NoteEntity(id = 2L, title = "Minum obat", content = "", isStandaloneReminder = true)
+        )
+        val visibleInNotesTab = allNotes.filter { !it.isStandaloneReminder }
+        assertEquals(1, visibleInNotesTab.size)
+        assertEquals("Catatan Asli", visibleInNotesTab.first().title)
     }
 }

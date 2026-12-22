@@ -322,7 +322,8 @@ class PopViewModel(
                         noteId = null,
                         title = newNoteTitleFallback?.takeIf { it.isNotBlank() } ?: title.trim(),
                         content = "",
-                        isPinned = false
+                        isPinned = false,
+                        isStandaloneReminder = true
                     )
                 }
                 repository.saveReminder(

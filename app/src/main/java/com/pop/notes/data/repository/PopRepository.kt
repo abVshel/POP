@@ -40,7 +40,8 @@ class PopRepository(
         noteId: Long?,
         title: String,
         content: String,
-        isPinned: Boolean = false
+        isPinned: Boolean = false,
+        isStandaloneReminder: Boolean = false
     ): Long {
         val now = System.currentTimeMillis()
         val normalizedTitle = title.trim()
@@ -53,6 +54,7 @@ class PopRepository(
                     content = normalizedContent,
                     isPinned = isPinned,
                     isArchived = false,
+                    isStandaloneReminder = isStandaloneReminder,
                     createdAt = now,
                     updatedAt = now
                 )
@@ -268,8 +270,14 @@ class PopRepository(
     }
 
     suspend fun deleteReminder(reminderId: Long) {
+        val existing = dao.getReminderWithNoteById(reminderId)
         scheduler.cancel(reminderId)
         dao.deleteReminderById(reminderId)
+        if (existing != null && existing.note.isStandaloneReminder) {
+            if (dao.getRemindersForNote(existing.note.id).isEmpty()) {
+                dao.deleteNoteById(existing.note.id)
+            }
+        }
         onRemindersChanged()
     }
 

@@ -84,4 +84,35 @@ object ReminderPriorityPolicy {
         180 -> "3j"
         else -> "${leadMinutes}m"
     }
+
+    /**
+     * Formats the clean priority notification title: "! <title> · <countdown>".
+     */
+    fun formatNotificationTitle(
+        reminderTitle: String,
+        linePrefix: String = "",
+        scheduledTriggerMillis: Long,
+        nowMillis: Long
+    ): String {
+        val countdown = formatCountdownLabel(scheduledTriggerMillis, nowMillis)
+        return "! $linePrefix$reminderTitle · $countdown"
+    }
+
+    /**
+     * Formats clean priority notification content text without technical suffixes like "Prioritas 1m".
+     */
+    fun formatPriorityNotificationBody(
+        reminderTitle: String,
+        noteTitle: String?,
+        lineSnippet: String?,
+        isStandaloneNote: Boolean
+    ): String {
+        val cleanSnippet = lineSnippet?.trim()?.takeIf { it.isNotEmpty() }
+        if (cleanSnippet != null) return cleanSnippet
+        if (!isStandaloneNote) {
+            val cleanNoteTitle = noteTitle?.trim()?.takeIf { it.isNotEmpty() }
+            if (cleanNoteTitle != null) return cleanNoteTitle
+        }
+        return reminderTitle.trim().ifEmpty { "Pengingat" }
+    }
 }

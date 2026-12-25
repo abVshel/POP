@@ -10,6 +10,8 @@ import com.pop.notes.data.model.NoteLineParser
 import com.pop.notes.data.model.ReminderStatus
 import com.pop.notes.data.model.RepeatRule
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 
 data class CompletionResult(
     val repeated: Boolean,
@@ -21,6 +23,7 @@ class PopRepository(
     private val scheduler: ReminderScheduler,
     private val onRemindersChanged: () -> Unit = {}
 ) {
+    private val noteWriteMutex = Mutex()
 
     fun observeActiveNotes(query: String): Flow<List<NoteWithReminders>> =
         dao.observeActiveNotes(query.trim())
@@ -42,14 +45,15 @@ class PopRepository(
         content: String,
         isPinned: Boolean = false,
         isStandaloneReminder: Boolean = false
-    ): Long {
+    ): Long = noteWriteMutex.withLock {
         val now = System.currentTimeMillis()
         val normalizedTitle = title.trim()
         val normalizedContent = content.trimEnd()
 
-        return if (noteId == null || noteId <= 0L) {
+        if (noteId == null || noteId <= 0L) {
             dao.insertNote(
                 NoteEntity(
+                    id = 0L,
                     title = normalizedTitle,
                     content = normalizedContent,
                     isPinned = isPinned,
@@ -67,6 +71,7 @@ class PopRepository(
                         title = normalizedTitle,
                         content = normalizedContent,
                         isPinned = isPinned,
+                        isStandaloneReminder = isStandaloneReminder,
                         updatedAt = now
                     )
                 )
@@ -89,10 +94,12 @@ class PopRepository(
             } else {
                 dao.insertNote(
                     NoteEntity(
+                        id = 0L,
                         title = normalizedTitle,
                         content = normalizedContent,
                         isPinned = isPinned,
                         isArchived = false,
+                        isStandaloneReminder = isStandaloneReminder,
                         createdAt = now,
                         updatedAt = now
                     )

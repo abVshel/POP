@@ -10,10 +10,10 @@ import com.pop.notes.data.local.ReminderEntity
 import com.pop.notes.data.model.ReminderPriorityPolicy
 import com.pop.notes.data.model.ReminderStatus
 
-class ReminderScheduler(private val context: Context) {
+class ReminderScheduler(private val context: Context?) {
 
     private val alarmManager: AlarmManager?
-        get() = context.getSystemService()
+        get() = context?.getSystemService()
 
     fun canScheduleExactAlarms(): Boolean {
         val manager = alarmManager ?: return false
@@ -107,12 +107,13 @@ class ReminderScheduler(private val context: Context) {
     }
 
     private fun buildAlarmPendingIntent(reminderId: Long): PendingIntent {
-        val intent = Intent(context, ReminderAlarmReceiver::class.java).apply {
+        val ctx = requireNotNull(context) { "Context is required to schedule alarms" }
+        val intent = Intent(ctx, ReminderAlarmReceiver::class.java).apply {
             action = ACTION_TRIGGER_REMINDER
             putExtra(EXTRA_REMINDER_ID, reminderId)
         }
         return PendingIntent.getBroadcast(
-            context,
+            ctx,
             reminderId.toRequestCode(),
             intent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE

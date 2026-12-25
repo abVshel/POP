@@ -1,5 +1,6 @@
 package com.pop.notes.ui
 
+import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
@@ -23,6 +24,8 @@ import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
@@ -89,6 +92,8 @@ class PopViewModel(
 
     private val filterState = MutableStateFlow(FilterState())
     private val retryTrigger = MutableStateFlow(0)
+    private val editorSaveMutex = Mutex()
+    private val editorSessionNoteIds = mutableMapOf<String, Long>()
 
     val isDarkTheme: StateFlow<Boolean> = themePreferences.isDarkTheme
 
@@ -250,14 +255,68 @@ class PopViewModel(
     ) {
         viewModelScope.launch {
             runCatching {
-                repository.saveNote(noteId, title, content, isPinned)
+                repository.saveNote(
+                    noteId = noteId,
+                    title = title,
+                    content = content,
+                    isPinned = isPinned,
+                    isStandaloneReminder = false
+                )
             }.onSuccess { savedId ->
                 if (showMessage) {
                     postFeedback("Catatan tersimpan")
                 }
                 onSaved(savedId)
-            }.onFailure {
+            }.onFailure { throwable ->
+                Log.e(TAG, "Failed to save note (noteId=$noteId)", throwable)
                 postFeedback("Gagal menyimpan catatan", isError = true)
+            }
+        }
+    }
+
+    /**
+     * Serialized editor persistence executed safely in [viewModelScope] so rapid auto-saves,
+     * Save button taps, lifecycle pauses, and Back navigation never race, duplicate inserts,
+     * or get cancelled when the editor Composable leaves composition.
+     */
+    fun saveEditorNote(
+        sessionKey: String,
+        noteId: Long?,
+        title: String,
+        content: String,
+        isPinned: Boolean,
+        showMessage: Boolean = false,
+        onComplete: (Long?) -> Unit = {}
+    ) {
+        viewModelScope.launch {
+            val savedId = editorSaveMutex.withLock {
+                val effectiveNoteId = noteId?.takeIf { it > 0L } ?: editorSessionNoteIds[sessionKey]
+                runCatching {
+                    repository.saveNote(
+                        noteId = effectiveNoteId,
+                        title = title,
+                        content = content,
+                        isPinned = isPinned,
+                        isStandaloneReminder = false
+                    )
+                }.onSuccess { persistedId ->
+                    editorSessionNoteIds[sessionKey] = persistedId
+                    if (showMessage) {
+                        postFeedback("Catatan tersimpan")
+                    }
+                }.onFailure { throwable ->
+                    Log.e(TAG, "Failed to save editor note (session=$sessionKey, noteId=$effectiveNoteId)", throwable)
+                    postFeedback("Gagal menyimpan catatan", isError = true)
+                }.getOrNull()
+            }
+            onComplete(savedId)
+        }
+    }
+
+    fun clearEditorSession(sessionKey: String) {
+        viewModelScope.launch {
+            editorSaveMutex.withLock {
+                editorSessionNoteIds.remove(sessionKey)
             }
         }
     }
@@ -443,5 +502,9 @@ class PopViewModel(
         override fun <T : ViewModel> create(modelClass: Class<T>): T {
             return PopViewModel(repository, themePreferences) as T
         }
+    }
+
+    companion object {
+        private const val TAG = "PopViewModel"
     }
 }

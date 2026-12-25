@@ -38,11 +38,13 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -60,6 +62,9 @@ import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.pop.notes.R
 import com.pop.notes.data.local.ReminderEntity
@@ -105,25 +110,35 @@ fun NoteEditorScreen(
 ) {
     val colors = PopTheme.colors
     val scope = rememberCoroutineScope()
-    var currentNoteId by remember(initialNoteId) { mutableStateOf(initialNoteId) }
+    val lifecycleOwner = LocalLifecycleOwner.current
+    val editorSessionKey = rememberSaveable(initialNoteId) {
+        "note_editor_${initialNoteId}_${System.nanoTime()}"
+    }
+    var currentNoteId by rememberSaveable(initialNoteId) { mutableStateOf(initialNoteId) }
     val observedNoteFlow = remember(currentNoteId) { viewModel.observeNote(currentNoteId) }
     val observedNote by observedNoteFlow.collectAsStateWithLifecycle(initialValue = null)
 
-    var title by remember(initialNoteId) { mutableStateOf("") }
-    var bodyField by remember(initialNoteId) { mutableStateOf(TextFieldValue("")) }
+    var title by rememberSaveable(initialNoteId) { mutableStateOf("") }
+    var bodyField by rememberSaveable(initialNoteId, stateSaver = TextFieldValue.Saver) {
+        mutableStateOf(TextFieldValue(""))
+    }
     val content = bodyField.text
-    var debouncedContent by remember(initialNoteId) { mutableStateOf("") }
+    var debouncedContent by remember(initialNoteId) { mutableStateOf(bodyField.text) }
     val bodyFocusRequester = remember { FocusRequester() }
 
-    var isPinned by remember(initialNoteId) { mutableStateOf(false) }
-    var isArchived by remember(initialNoteId) { mutableStateOf(false) }
-    var lastSavedAt by remember(initialNoteId) { mutableStateOf<Long?>(null) }
-    var initializedFromDb by remember(initialNoteId) { mutableStateOf(initialNoteId <= 0L) }
+    var isPinned by rememberSaveable(initialNoteId) { mutableStateOf(false) }
+    var isArchived by rememberSaveable(initialNoteId) { mutableStateOf(false) }
+    var lastSavedAt by rememberSaveable(initialNoteId) { mutableStateOf<Long?>(null) }
+    var initializedFromDb by rememberSaveable(initialNoteId) { mutableStateOf(initialNoteId <= 0L) }
+    var lastPersistedTitle by rememberSaveable(initialNoteId) { mutableStateOf("") }
+    var lastPersistedContent by rememberSaveable(initialNoteId) { mutableStateOf("") }
+    var lastPersistedPinned by rememberSaveable(initialNoteId) { mutableStateOf(false) }
     var showLinePicker by remember(highlightLineIndex) { mutableStateOf(highlightLineIndex != null) }
     var isZenMode by rememberSaveable(initialNoteId) { mutableStateOf(false) }
 
     var editorBounds by remember { mutableStateOf<Rect?>(null) }
     var isDeletingEditor by remember { mutableStateOf(false) }
+    var isNavigatingBack by remember { mutableStateOf(false) }
     val editorAlpha by animateFloatAsState(
         targetValue = if (isDeletingEditor) 0f else 1f,
         animationSpec = tween(durationMillis = 180),
@@ -141,6 +156,9 @@ fun NoteEditorScreen(
             debouncedContent = loaded.content
             isPinned = loaded.isPinned
             isArchived = loaded.isArchived
+            lastPersistedTitle = loaded.title
+            lastPersistedContent = loaded.content
+            lastPersistedPinned = loaded.isPinned
             initializedFromDb = true
         }
         lastSavedAt = loaded.updatedAt
@@ -197,28 +215,114 @@ fun NoteEditorScreen(
         }
     }
 
+    val latestNoteId by rememberUpdatedState(currentNoteId)
+    val latestTitle by rememberUpdatedState(title)
+    val latestContent by rememberUpdatedState(content)
+    val latestPinned by rememberUpdatedState(isPinned)
+    val latestInitialized by rememberUpdatedState(initializedFromDb)
+    val latestDeleting by rememberUpdatedState(isDeletingEditor)
+    val latestPersistedTitle by rememberUpdatedState(lastPersistedTitle)
+    val latestPersistedContent by rememberUpdatedState(lastPersistedContent)
+    val latestPersistedPinned by rememberUpdatedState(lastPersistedPinned)
+
     fun persistAndThen(
-        overrideContent: String = content,
+        overrideContent: String = latestContent,
         showToast: Boolean,
+        forceSave: Boolean = false,
         after: (Long) -> Unit
     ) {
-        val hasText = title.isNotBlank() || overrideContent.isNotBlank()
-        if (!hasText && currentNoteId <= 0L) {
+        if (latestDeleting || !latestInitialized) {
+            after(latestNoteId)
+            return
+        }
+        val titleSnapshot = latestTitle
+        val pinnedSnapshot = latestPinned
+        val hasText = titleSnapshot.isNotBlank() || overrideContent.isNotBlank()
+        if (!hasText && latestNoteId <= 0L) {
             after(0L)
             return
         }
-        viewModel.saveNote(
-            noteId = currentNoteId.takeIf { it > 0L },
-            title = title,
+        val isDirty = titleSnapshot != latestPersistedTitle ||
+            overrideContent != latestPersistedContent ||
+            pinnedSnapshot != latestPersistedPinned
+        if (!forceSave && !isDirty && latestNoteId > 0L) {
+            after(latestNoteId)
+            return
+        }
+        viewModel.saveEditorNote(
+            sessionKey = editorSessionKey,
+            noteId = latestNoteId.takeIf { it > 0L },
+            title = titleSnapshot,
             content = overrideContent,
-            isPinned = isPinned,
+            isPinned = pinnedSnapshot,
             showMessage = showToast,
-            onSaved = { savedId ->
-                currentNoteId = savedId
-                lastSavedAt = System.currentTimeMillis()
-                after(savedId)
+            onComplete = { savedId ->
+                if (savedId != null && savedId > 0L) {
+                    currentNoteId = savedId
+                    lastSavedAt = System.currentTimeMillis()
+                    lastPersistedTitle = titleSnapshot
+                    lastPersistedContent = overrideContent
+                    lastPersistedPinned = pinnedSnapshot
+                }
+                after(savedId ?: latestNoteId)
             }
         )
+    }
+
+    // Lightweight debounced auto-save (~500ms) so long notes are continuously persisted in viewModelScope
+    LaunchedEffect(title, content, isPinned, initializedFromDb) {
+        if (!initializedFromDb || isDeletingEditor) return@LaunchedEffect
+        val hasText = title.isNotBlank() || content.isNotBlank()
+        if (!hasText && currentNoteId <= 0L) return@LaunchedEffect
+        val isDirty = title != lastPersistedTitle ||
+            content != lastPersistedContent ||
+            isPinned != lastPersistedPinned
+        if (!isDirty) return@LaunchedEffect
+        delay(500L)
+        persistAndThen(showToast = false) {}
+    }
+
+    // Flush unsaved draft to viewModelScope if user backgrounds the app or leaves composition
+    DisposableEffect(lifecycleOwner, editorSessionKey) {
+        fun flushDraftIfDirty() {
+            if (!latestInitialized || latestDeleting) return
+            val titleSnapshot = latestTitle
+            val contentSnapshot = latestContent
+            val pinnedSnapshot = latestPinned
+            val hasText = titleSnapshot.isNotBlank() || contentSnapshot.isNotBlank()
+            val isDirty = titleSnapshot != latestPersistedTitle ||
+                contentSnapshot != latestPersistedContent ||
+                pinnedSnapshot != latestPersistedPinned
+            if (isDirty && (hasText || latestNoteId > 0L)) {
+                viewModel.saveEditorNote(
+                    sessionKey = editorSessionKey,
+                    noteId = latestNoteId.takeIf { it > 0L },
+                    title = titleSnapshot,
+                    content = contentSnapshot,
+                    isPinned = pinnedSnapshot,
+                    showMessage = false,
+                    onComplete = { savedId ->
+                        if (savedId != null && savedId > 0L) {
+                            currentNoteId = savedId
+                            lastSavedAt = System.currentTimeMillis()
+                            lastPersistedTitle = titleSnapshot
+                            lastPersistedContent = contentSnapshot
+                            lastPersistedPinned = pinnedSnapshot
+                        }
+                    }
+                )
+            }
+        }
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_PAUSE || event == Lifecycle.Event.ON_STOP) {
+                flushDraftIfDirty()
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+            flushDraftIfDirty()
+        }
     }
 
     fun handleToggleChecklist(line: ParsedNoteLine) {
@@ -303,12 +407,15 @@ fun NoteEditorScreen(
     }
 
     fun handleBack() {
-        if (isDeletingEditor) return
+        if (isDeletingEditor || isNavigatingBack) return
         if (isZenMode) {
             isZenMode = false
             return
         }
-        persistAndThen(showToast = false) { onBack() }
+        isNavigatingBack = true
+        persistAndThen(showToast = false, forceSave = true) {
+            onBack()
+        }
     }
 
     BackHandler(onBack = ::handleBack)
@@ -416,7 +523,7 @@ fun NoteEditorScreen(
                         text = "Simpan",
                         variant = PopButtonVariant.Primary,
                         compact = true,
-                        onClick = { persistAndThen(showToast = true) {} }
+                        onClick = { persistAndThen(showToast = true, forceSave = true) {} }
                     )
                 }
             }
